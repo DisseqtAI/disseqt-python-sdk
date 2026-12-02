@@ -6,9 +6,16 @@ flat_span.go EnrichedSpan struct exactly.
 """
 
 import json
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID
+
+PROJECT_ID_DEPRECATION_MESSAGE = (
+    "project_id on DisseqtTrace, DisseqtSpan and EnrichedSpan is deprecated and ignored; "
+    "set project_id on DisseqtAgenticClient instead (or omit it: the gateway resolves "
+    "the project from your api_key). It will be removed in a future release."
+)
 
 
 @dataclass
@@ -39,8 +46,10 @@ class EnrichedSpan:
 
     # Multi-tenancy (required for routing). project_id is resolved
     # server-side by Kong from the api_key and injected as an upstream
-    # header; the SDK no longer carries it.
+    # header. The field below is deprecated and ignored: it is kept only so
+    # 0.11.x code that passes or reads it keeps working, and is never sent.
     org_id: str = ""
+    project_id: str = ""
     user_id: str = ""
 
     # Service information (required)
@@ -70,6 +79,10 @@ class EnrichedSpan:
 
     # Ingestion timestamp
     ingestion_time: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if self.project_id:
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=3)
 
     def to_dict(self) -> dict:
         """

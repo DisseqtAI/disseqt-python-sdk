@@ -4,11 +4,12 @@ DisseqtTrace - Trace class for creating and managing traces.
 A trace is a collection of spans representing a complete workflow.
 """
 
+import warnings
 from typing import TYPE_CHECKING, Any
 
 from disseqt_agentic_sdk.context import get_current_trace, set_current_trace
 from disseqt_agentic_sdk.enums import SpanKind
-from disseqt_agentic_sdk.models.span import EnrichedSpan
+from disseqt_agentic_sdk.models.span import PROJECT_ID_DEPRECATION_MESSAGE, EnrichedSpan
 from disseqt_agentic_sdk.span import DisseqtSpan
 from disseqt_agentic_sdk.utils import generate_trace_id, now_ns
 
@@ -32,6 +33,7 @@ class DisseqtTrace:
         name: str,
         trace_id: str | None = None,
         org_id: str = "",
+        project_id: str | None = None,
         user_id: str = "",
         service_name: str = "",
         service_version: str = "1.0.0",
@@ -48,6 +50,8 @@ class DisseqtTrace:
             name: Trace name
             trace_id: Optional trace ID (auto-generated if not provided)
             org_id: Organization ID
+            project_id: Deprecated and ignored. Set ``project_id`` on
+                ``DisseqtAgenticClient`` instead.
             user_id: User ID
             service_name: Service name
             service_version: Service version
@@ -72,6 +76,10 @@ class DisseqtTrace:
         # Store parameters
         self.name = name
         self.org_id = org_id
+        if project_id is not None:
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        # Kept only so code that reads trace.project_id keeps working; not sent.
+        self.project_id = project_id or ""
         self.user_id = user_id
         self.service_name = service_name
         self.service_version = service_version
