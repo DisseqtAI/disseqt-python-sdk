@@ -8,31 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (agentic SDK only, backward-compatible)
-- **`project_id` on `DisseqtAgenticClient` is now optional.** Kong traces-auth plugin 2.2.1+
-  resolves the owning project (plus org + user) server-side from
-  `api_key` alone via auth-svc's `validate-api-key` endpoint
-  (`user_api_keys` has a `UNIQUE (api_key_hash)` index — the api_key is a
-  deterministic pointer to exactly one project), so new call sites can
-  omit `project_id=`. Deployments on older Kong plugin versions that
-  still require `project.id` in the OTLP body keep working unchanged:
-  pass `project_id=...` and it is stamped onto every payload as the
-  `project.id` resource attribute and the `X-Project-Id` request header,
-  exactly as before.
-  - `DisseqtTrace`, `DisseqtSpan`, and `EnrichedSpan` no longer carry a
-    per-span `project_id` field — those were never read anywhere beyond
-    the resource-level stamp; the client-level kwarg is the single
-    source of truth.
-  - No code change required at any existing call site. New call sites
-    may choose to drop `project_id=` once their deployment runs
-    Kong traces-auth plugin 2.2.1+.
-  - **Release coordination:** the README quick-start now shows
-    `project_id=` as optional. The current prod plugin (2.2.0) still
-    returns 400 when both `project.id` and `X-Project-Id` are missing,
-    so this SDK revision should not ship in a release until
-    [disseqt-platform PR #487](https://github.com/DisseqtAI/disseqt-platform/pull/487)
-    (plugin 2.2.1) is deployed to every environment customers may hit.
+- **`project_id` is deprecated and no longer needed** on
+  `DisseqtAgenticClient`, `DisseqtTrace`, `DisseqtSpan` and `EnrichedSpan`.
+  Existing code that passes it (or reads `.project_id`) keeps working but
+  emits a `FutureWarning`. Remove it; it will be removed in a future
+  release.
+- **Trace requests send `X-Api-Key` (and `X-Project-Id` when `project_id`
+  is set) as HTTP headers.** No change needed on your side.
+- **Trace requests no longer follow redirects.** A redirect to another host
+  could have leaked the API key. A 3xx response is now treated as a failed
+  send and logged as an error, instead of silent success.
+- `api_key` and `project_id` are validated at client construction; a
+  value that can't be sent as an HTTP header raises `ValueError`.
 
 ### Fixed
+- **The background flush thread no longer dies on an unexpected send
+  error.** Before, any exception other than a network error killed the
+  thread for the rest of the process and later spans were never sent.
+- **`set_capture_content(False)` / `DISSEQT_SDK_CAPTURE_CONTENT=0` now
+  also drops `gen_ai.tool.result` and `agentic.rag.query`**, so tool output
+  and memory-search queries are no longer recorded when content capture
+  is off.
 - **``CreateRunRequest.run_name`` now actually reaches the server.** Since
   this SDK's first release, ``to_payload()`` sent the run name under the
   key ``"run_name"``, but the backend has only ever bound
@@ -55,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   successful call.
 
 ### Added
+- **Google ADK (Agent Development Kit) auto-instrumentation**
+  (`pip install "disseqt-ai-sdk[adk]"`, `google-adk>=1.32.0`). Traces agent
+  runs (AGENT_EXEC), model calls (MODEL_EXEC), tool calls (TOOL_EXEC),
+  memory search (RAG_EXEC) and A2A client calls.
+- **Three new output validators**: `LanguageDetectionValidator`
+  (`language-detection`), `LanguageFormalityValidator`
+  (`language-formality`) and `RepeatRequestValidator` (`repeat-request`).
+  `SDKConfigInput` gains `requested_language` and `min_share` for them.
 - ``CreateRunRequest`` (prompt packs) gained an optional ``application_id``
   field. When set and no explicit ``llm_id``/``app_integration_id``/
   ``custom_llm_id`` is otherwise supplied on the run, the backend

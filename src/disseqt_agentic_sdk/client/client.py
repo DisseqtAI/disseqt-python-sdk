@@ -5,9 +5,11 @@ Manages configuration, transport, and buffering.
 """
 
 import atexit
+import warnings
 
 from disseqt_agentic_sdk._version import SDK_VERSION as _SDK_VERSION
 from disseqt_agentic_sdk.buffer import TraceBuffer
+from disseqt_agentic_sdk.models.span import PROJECT_ID_DEPRECATION_MESSAGE
 from disseqt_agentic_sdk.trace import DisseqtTrace
 from disseqt_agentic_sdk.transport import HTTPTransport
 from disseqt_agentic_sdk.utils.logging import get_logger
@@ -132,12 +134,7 @@ class DisseqtAgenticClient:
         Initialize SDK client.
 
         Args:
-            api_key: API key for authentication (required). Kong resolves
-                the owning project + org + user from this alone via
-                auth-svc's validate-api-key endpoint (user_api_keys has
-                UNIQUE (api_key_hash)); ``project_id`` is only needed on
-                deployments running a Kong plugin version that still
-                requires it in the OTLP body.
+            api_key: API key for authentication (required).
             service_name: Service name (required)
             endpoint: Backend API endpoint URL (required, default: https://api.disseqt.ai/agentic-monitoring/api/v1/traces)
             service_version: Service version
@@ -156,16 +153,9 @@ class DisseqtAgenticClient:
                 / empty / whitespace-only raises ``ValueError``
                 immediately at construction rather than silently
                 dropping every telemetry POST at flush time.
-            project_id: Optional project UUID. On pre-2.2.1 Kong
-                traces-auth plugins the OTLP
-                ``resource.attributes["project.id"]`` was mandatory and
-                this kwarg was required; current Kong resolves the
-                project from ``api_key`` server-side, so this is now
-                optional. When supplied, it is stamped onto every
-                outgoing payload (as the ``project.id`` resource
-                attribute and the ``X-Project-Id`` request header) so
-                older Kong plugin versions keep working. When omitted,
-                neither is sent.
+            project_id: Deprecated and no longer needed. Passing it still
+                works but emits a ``FutureWarning``. It will be
+                removed in a future release.
             realtime_policy_id: Optional realtime-policy UUID. When set,
                 every span emitted by this client carries it as the
                 ``policy.id`` resource attribute, which is the contract
@@ -230,6 +220,8 @@ class DisseqtAgenticClient:
         self.project_id: str | None = (
             project_id.strip() if project_id and project_id.strip() else None
         )
+        if self.project_id:
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
         self.application_id = application_id.strip()
         # Fail-fast on a value whose characters would break HTTP header
         # encoding at send time (CRLF injection risk, non-Latin-1 codepoints
