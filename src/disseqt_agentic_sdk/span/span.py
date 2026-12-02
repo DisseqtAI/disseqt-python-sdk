@@ -96,8 +96,8 @@ class DisseqtSpan:
         self.name = name
         self.kind = kind.value if isinstance(kind, SpanKind) else kind
         self.org_id = ""  # Set by backend middleware
-        if project_id is not None:
-            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        if project_id and project_id.strip():
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
         # Kept only so code that reads span.project_id keeps working; not sent.
         self.project_id = project_id or ""
         self.user_id = user_id

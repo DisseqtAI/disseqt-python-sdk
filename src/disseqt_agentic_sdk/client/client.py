@@ -154,7 +154,7 @@ class DisseqtAgenticClient:
                 immediately at construction rather than silently
                 dropping every telemetry POST at flush time.
             project_id: Deprecated and no longer needed. Passing it still
-                works but emits a ``DeprecationWarning``. It will be
+                works but emits a ``FutureWarning``. It will be
                 removed in a future release.
             realtime_policy_id: Optional realtime-policy UUID. When set,
                 every span emitted by this client carries it as the
@@ -221,7 +221,7 @@ class DisseqtAgenticClient:
             project_id.strip() if project_id and project_id.strip() else None
         )
         if self.project_id:
-            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
         self.application_id = application_id.strip()
         # Fail-fast on a value whose characters would break HTTP header
         # encoding at send time (CRLF injection risk, non-Latin-1 codepoints

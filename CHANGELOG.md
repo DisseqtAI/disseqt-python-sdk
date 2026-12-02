@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`project_id` is deprecated and no longer needed** on
   `DisseqtAgenticClient`, `DisseqtTrace`, `DisseqtSpan` and `EnrichedSpan`.
   Existing code that passes it (or reads `.project_id`) keeps working but
-  emits a `DeprecationWarning`. Remove it; it will be removed in a future
+  emits a `FutureWarning`. Remove it; it will be removed in a future
   release.
 - **Trace requests send `X-Api-Key` (and `X-Project-Id` when `project_id`
   is set) as HTTP headers.** No change needed on your side.

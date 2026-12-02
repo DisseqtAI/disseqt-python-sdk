@@ -78,8 +78,8 @@ class EnrichedSpan:
     ingestion_time: datetime | None = None
 
     def __post_init__(self) -> None:
-        if self.project_id:
-            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=3)
+        if self.project_id and self.project_id.strip():
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=3)
 
     def to_dict(self) -> dict:
         """

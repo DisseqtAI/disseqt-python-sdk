@@ -75,8 +75,8 @@ class DisseqtTrace:
         # Store parameters
         self.name = name
         self.org_id = org_id
-        if project_id is not None:
-            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
+        if project_id and project_id.strip():
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
         # Kept only so code that reads trace.project_id keeps working; not sent.
         self.project_id = project_id or ""
         self.user_id = user_id
@@ -160,6 +160,9 @@ class DisseqtTrace:
             realtime_policy_id=effective_policy_id,
             client=self._client,  # Pass client for incremental sending
         )
+        # 0.11.x spans inherited the trace's project_id; keep that readable
+        # (set directly so the span doesn't warn a second time).
+        span.project_id = self.project_id
         logger.debug(f"Created span: {name} ({kind}) in trace {self.trace_id}")
 
         # Add intent_id and workflow_id to span attributes if provided
