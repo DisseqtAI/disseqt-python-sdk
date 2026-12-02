@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 PROJECT_ID_DEPRECATION_MESSAGE = (
-    "The project_id argument is deprecated and no longer needed: the project is "
-    "resolved from your api_key. Remove it; it will be removed in a future release."
+    "The project_id argument is deprecated and no longer needed. "
+    "Remove it; it will be removed in a future release."
 )
 
 
@@ -43,10 +43,8 @@ class EnrichedSpan:
     status_code: str = "OK"  # OK, ERROR
     status_message: str = ""
 
-    # Multi-tenancy (required for routing). project_id is resolved
-    # server-side by Kong from the api_key and injected as an upstream
-    # header. The field below is deprecated and ignored: it is kept only so
-    # 0.11.x code that passes or reads it keeps working, and is never sent.
+    # project_id is deprecated and ignored: kept only so 0.11.x code that
+    # passes or reads it keeps working. It is never sent.
     org_id: str = ""
     project_id: str = ""
     user_id: str = ""

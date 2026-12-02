@@ -74,7 +74,7 @@ client = DisseqtAgenticClient(
     service_name="my-service",
     endpoint="http://localhost:8080/api/v1/traces",
     application_id="your-application-uuid",
-    # project_id is deprecated and not needed: the project is resolved from api_key
+    # project_id is deprecated and no longer needed
 )
 
 # Create a trace with multiple spans

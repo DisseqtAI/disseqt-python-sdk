@@ -1,7 +1,6 @@
 """0.11.x code that passes or reads per-span/per-trace project_id must keep working.
 
-The project is resolved from the api_key, so project_id is deprecated
-everywhere: on DisseqtTrace, DisseqtSpan and EnrichedSpan it is accepted,
+project_id is deprecated everywhere: on DisseqtTrace, DisseqtSpan and EnrichedSpan it is accepted,
 ignored and warned about; on DisseqtAgenticClient it still works but warns.
 """
 
