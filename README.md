@@ -74,7 +74,7 @@ client = DisseqtAgenticClient(
     service_name="my-service",
     endpoint="http://localhost:8080/api/v1/traces",
     application_id="your-application-uuid",
-    # project_id="proj_456",  # optional — only needed on pre-2.2.1 Kong traces-auth plugin
+    # project_id is deprecated and not needed: the project is resolved from api_key
 )
 
 # Create a trace with multiple spans

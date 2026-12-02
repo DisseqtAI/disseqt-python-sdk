@@ -5,9 +5,11 @@ Manages configuration, transport, and buffering.
 """
 
 import atexit
+import warnings
 
 from disseqt_agentic_sdk._version import SDK_VERSION as _SDK_VERSION
 from disseqt_agentic_sdk.buffer import TraceBuffer
+from disseqt_agentic_sdk.models.span import PROJECT_ID_DEPRECATION_MESSAGE
 from disseqt_agentic_sdk.trace import DisseqtTrace
 from disseqt_agentic_sdk.transport import HTTPTransport
 from disseqt_agentic_sdk.utils.logging import get_logger
@@ -156,7 +158,8 @@ class DisseqtAgenticClient:
                 / empty / whitespace-only raises ``ValueError``
                 immediately at construction rather than silently
                 dropping every telemetry POST at flush time.
-            project_id: Optional project UUID. On pre-2.2.1 Kong
+            project_id: Deprecated; not needed. Passing it emits a
+                ``DeprecationWarning``. On pre-2.2.1 Kong
                 traces-auth plugins the OTLP
                 ``resource.attributes["project.id"]`` was mandatory and
                 this kwarg was required; current Kong resolves the
@@ -230,6 +233,8 @@ class DisseqtAgenticClient:
         self.project_id: str | None = (
             project_id.strip() if project_id and project_id.strip() else None
         )
+        if self.project_id:
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
         self.application_id = application_id.strip()
         # Fail-fast on a value whose characters would break HTTP header
         # encoding at send time (CRLF injection risk, non-Latin-1 codepoints

@@ -56,8 +56,7 @@ class DisseqtSpan:
             kind: Span kind (MODEL_EXEC, TOOL_EXEC, AGENT_EXEC, etc.)
             span_id: Optional span ID (auto-generated if not provided)
             parent_span_id: Optional parent span ID (auto-detected from context if not provided)
-            project_id: Deprecated and ignored. Set ``project_id`` on
-                ``DisseqtAgenticClient`` instead.
+            project_id: Deprecated and ignored; not needed.
             user_id: User ID
             service_name: Service name
             service_version: Service version

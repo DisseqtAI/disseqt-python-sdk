@@ -50,8 +50,7 @@ class DisseqtTrace:
             name: Trace name
             trace_id: Optional trace ID (auto-generated if not provided)
             org_id: Organization ID
-            project_id: Deprecated and ignored. Set ``project_id`` on
-                ``DisseqtAgenticClient`` instead.
+            project_id: Deprecated and ignored; not needed.
             user_id: User ID
             service_name: Service name
             service_version: Service version

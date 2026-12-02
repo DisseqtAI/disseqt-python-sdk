@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (agentic SDK only, backward-compatible)
-- **`project_id` on `DisseqtAgenticClient` is now optional.** Kong traces-auth plugin 2.2.1+
+- **`project_id` on `DisseqtAgenticClient` is now optional and deprecated.**
+  Passing it still works but emits a `DeprecationWarning`; remove it.
+  Kong traces-auth plugin 2.2.1+
   resolves the owning project (plus org + user) server-side from
   `api_key` alone via auth-svc's `validate-api-key` endpoint
   (`user_api_keys` has a `UNIQUE (api_key_hash)` index — the api_key is a
@@ -21,12 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `project_id=` on `DisseqtTrace`, `DisseqtSpan` and `EnrichedSpan` is
     **deprecated and ignored**. It is still accepted (and readable as
     `.project_id`) so 0.11.x code keeps working, but it emits a
-    `DeprecationWarning` and is never sent; the client-level kwarg is the
-    single source of truth. Move it to `DisseqtAgenticClient(project_id=...)`
-    or drop it. It will be removed in a future release.
-  - No code change required at any existing call site. New call sites
-    may drop `project_id=`: every environment now runs Kong traces-auth
-    plugin 2.2.1.
+    `DeprecationWarning` and is never sent. Remove it. It will be removed
+    in a future release.
+  - No code change required at any existing call site beyond silencing
+    the warning. Every environment now runs Kong traces-auth plugin 2.2.1,
+    so `project_id=` can be dropped everywhere.
 - **Identity is sent as HTTP headers.** Trace POSTs now carry `X-Api-Key`
   (and `X-Project-Id` when `project_id` is set) so the gateway can
   authenticate without parsing the body. The same values stay in

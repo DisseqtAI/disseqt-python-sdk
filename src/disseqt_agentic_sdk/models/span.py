@@ -12,9 +12,8 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 PROJECT_ID_DEPRECATION_MESSAGE = (
-    "project_id on DisseqtTrace, DisseqtSpan and EnrichedSpan is deprecated and ignored; "
-    "set project_id on DisseqtAgenticClient instead (or omit it: the gateway resolves "
-    "the project from your api_key). It will be removed in a future release."
+    "The project_id argument is deprecated and no longer needed: the project is "
+    "resolved from your api_key. Remove it; it will be removed in a future release."
 )
 
 
