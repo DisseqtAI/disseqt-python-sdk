@@ -5,6 +5,7 @@ Handles span lifecycle, attributes, and automatic parent-child relationships.
 """
 
 import json
+import warnings
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
 
 from disseqt_agentic_sdk.context import get_current_span, set_current_span
 from disseqt_agentic_sdk.enums import SpanKind, SpanStatus
-from disseqt_agentic_sdk.models.span import EnrichedSpan
+from disseqt_agentic_sdk.models.span import PROJECT_ID_DEPRECATION_MESSAGE, EnrichedSpan
 from disseqt_agentic_sdk.semantics import (
     AgenticAttributes,
 )
@@ -38,6 +39,7 @@ class DisseqtSpan:
         kind: SpanKind | str,
         span_id: str | None = None,
         parent_span_id: str | None = None,
+        project_id: str | None = None,
         user_id: str = "",
         service_name: str = "",
         service_version: str = "1.0.0",
@@ -54,6 +56,7 @@ class DisseqtSpan:
             kind: Span kind (MODEL_EXEC, TOOL_EXEC, AGENT_EXEC, etc.)
             span_id: Optional span ID (auto-generated if not provided)
             parent_span_id: Optional parent span ID (auto-detected from context if not provided)
+            project_id: Deprecated and ignored; not needed.
             user_id: User ID
             service_name: Service name
             service_version: Service version
@@ -93,6 +96,10 @@ class DisseqtSpan:
         self.name = name
         self.kind = kind.value if isinstance(kind, SpanKind) else kind
         self.org_id = ""  # Set by backend middleware
+        if project_id and project_id.strip():
+            warnings.warn(PROJECT_ID_DEPRECATION_MESSAGE, FutureWarning, stacklevel=2)
+        # Kept only so code that reads span.project_id keeps working; not sent.
+        self.project_id = project_id or ""
         self.user_id = user_id
         self.service_name = service_name
         self.service_version = service_version
