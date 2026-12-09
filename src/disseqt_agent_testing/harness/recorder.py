@@ -6,7 +6,8 @@ call finishes after a later short one. ``build_run`` produces the one frozen ``A
 
 import contextvars
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +36,58 @@ def current_recorder() -> "Recorder | None":
     return _current_recorder.get()
 
 
+# The sub-agent whose code is running in this context, or None for the top-level
+# agent. The harness sets it (``agent_scope``) while a fake of kind ``subagent`` runs its handler;
+# every step started inside that handler, including model calls, is stamped with its name. The
+# variable is per context, so concurrent runs and threads never see each other's identity.
+current_agent: "contextvars.ContextVar[str | None]" = contextvars.ContextVar(
+    "disseqt_agent_testing_agent", default=None
+)
+
+
+@contextmanager
+def agent_scope(name: str) -> Iterator[None]:
+    """Run the enclosed block as sub-agent ``name`` (restored on exit, also when it raises)."""
+    token = current_agent.set(name)
+    try:
+        yield
+    finally:
+        current_agent.reset(token)
+
+
+def parallel_groups(intervals: Sequence[tuple[int, float, float]]) -> dict[int, int]:
+    """``{seq: group}`` for intervals ``(seq, start, end)`` that
+    overlap. Two intervals overlap when each starts before the other ends; a chain of overlapping
+    intervals shares one group. Groups are numbered from 1 in order of their first start. An
+    interval that overlaps nothing gets no group, and so does a zero-length interval. The times
+    must come from the monotonic clock, so a wall-clock jump cannot create or split a group."""
+    items = sorted(
+        (item for item in intervals if item[2] > item[1]), key=lambda item: (item[1], item[0])
+    )
+    out: dict[int, int] = {}
+    group_id = 0
+    members: list[int] = []
+    reach = 0.0  # the latest end among the members of the current chain
+
+    def close_chain() -> None:
+        nonlocal group_id
+        if len(members) >= 2:
+            group_id += 1
+            for seq in members:
+                out[seq] = group_id
+
+    for seq, start, end in items:
+        if members and start < reach:
+            members.append(seq)
+            reach = max(reach, end)
+            continue
+        close_chain()
+        members = [seq]
+        reach = end
+    close_chain()
+    return out
+
+
 @dataclass(slots=True)
 class _Pending:
     seq: int
@@ -50,6 +103,8 @@ class _Pending:
     error: str | None = None
     duration_ms: float | None = None
     usage: Usage | None = None
+    extra: "dict[str, Any] | None" = None
+    agent: str | None = None
 
 
 class _ListenerSlot:
@@ -137,6 +192,7 @@ class Recorder:
                 effect=effect,
                 ts=self.now_ms(),
                 turn=self.turn,
+                agent=current_agent.get(),
             )
             self._open[pending.seq] = pending
         self._emit("start", pending)
@@ -148,12 +204,19 @@ class Recorder:
         result: Any = _NONE,
         error: str | None = None,
         usage: Usage | None = None,
+        extra: "Mapping[str, Any] | None" = None,
     ) -> None:
-        """Close a step. A late finish after the run ended is dropped."""
+        """Close a step. A late finish after the run ended is dropped. ``extra`` is JSON data for
+        the step's ``extra`` field, which holds per-attempt records of a provider call."""
         captured: JSONValue = None
         lossy = False
         if result is not _NONE:
             captured, lossy = capture_json(result)
+        extra_captured: dict[str, Any] | None = None
+        if extra is not None:
+            extra_value, _ = capture_json(dict(extra))
+            assert isinstance(extra_value, FrozenDict)
+            extra_captured = dict(extra_value)
         with self._lock:
             if self._closed is not None or pending.seq not in self._open:
                 return
@@ -162,6 +225,7 @@ class Recorder:
             pending.lossy = pending.lossy or lossy
             pending.error = error
             pending.usage = usage
+            pending.extra = extra_captured
             self._done.append(self._open.pop(pending.seq))
         self._emit("end", pending)
 
@@ -182,17 +246,44 @@ class Recorder:
         self._open.clear()
         self._closed_event.set()
 
+    def advance(self, seconds: float) -> None:
+        """Move the injected clock forward when it is a ``VirtualClock``. Any other
+        clock is left alone: real time is never advanced by the harness."""
+        step = getattr(self._clock, "advance", None)
+        if callable(step):
+            step(seconds)
+
+    def stop_for_budget(self, message: str) -> None:
+        """End the run as ``aborted`` because a model call would exceed the token budget.
+        The violation is what the report shows; the stop mirrors the step cap."""
+        with self._lock:
+            if self._closed is not None:
+                return
+            self._violations.append(Violation("budget.exceeded", message))
+            self._close_locked("aborted")
+
     def wait_closed(self, timeout: float) -> bool:
         """Block up to ``timeout`` seconds; True when the run closed meanwhile."""
         return self._closed_event.wait(max(0.0, timeout))
 
     def usage_totals(self) -> Usage:
-        """Summed token usage of the finished steps (no run is built)."""
+        """Summed token usage of the finished model calls (no run is built). A total is ``None``
+        when any model call's count is unknown: a partial sum is never reported as the total."""
         with self._lock:
             done = list(self._done)
+        usages = [p.usage for p in done if p.kind == "model"]
+        known = [u for u in usages if u is not None]
+        complete = len(known) == len(usages)
+
+        def total(name: str) -> int | None:
+            if not complete:
+                return None
+            values = [getattr(u, name) for u in known]
+            return None if any(v is None for v in values) else sum(values)
+
         return Usage(
-            input_tokens=sum(p.usage.input_tokens for p in done if p.usage),
-            output_tokens=sum(p.usage.output_tokens for p in done if p.usage),
+            input_tokens=total("input_tokens"),
+            output_tokens=total("output_tokens"),
             latency_s=self.now_ms() / 1000.0,
         )
 
@@ -200,6 +291,14 @@ class Recorder:
         """Return the frozen ``AgentRun`` (call after ``close``)."""
         with self._lock:
             records = sorted(self._done, key=lambda p: p.seq)
+        # Sub-agent intervals on the run clock (monotonic) decide the parallel groups.
+        groups = parallel_groups(
+            [
+                (p.seq, p.ts, p.ts + p.duration_ms)
+                for p in records
+                if p.kind == "subagent" and p.duration_ms is not None
+            ]
+        )
         steps = tuple(
             Step(
                 p.seq,
@@ -215,6 +314,9 @@ class Recorder:
                 turn=p.turn,
                 usage=p.usage,
                 lossy=p.lossy,
+                parallel_group=groups.get(p.seq),
+                agent=p.agent,
+                **({"extra": p.extra} if p.extra is not None else {}),  # type: ignore[arg-type]
             )
             for p in records
         )

@@ -1,4 +1,4 @@
-"""Judge error codes (plan 04 section 13): retry / cache flags and exact messages."""
+"""Judge error codes: retry / cache flags and exact messages."""
 
 from dataclasses import dataclass
 

@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (calibration)
+
+- Calibration gating needs at least 150 human test items per class for binary judges (was 30). Dev and validation keep 30 per class.
+- Calibration reports count human items per split and class (`counts.human_by_split`) and the non-human items excluded from the test split (`counts.non_human_test_excluded`, with a warning).
+
 ### Added
+- **Agent test reports and CI gate.** `disseqt test` writes JUnit XML (`--junit`) and a Markdown summary
+  (`--markdown`) from the same result as its JSON output. A committed baseline (`--baseline`,
+  `--update-baseline`) compares cases by digest and flags outcome flips and pass^k drops of 0.2 or more;
+  a regression exits 6, below a failing case and above an incomplete one. See `docs/agent-testing/`.
+- **Agent testing example** in `examples/agent_testing/`.
+- **Agent test denominator policy.** A timed-out, aborted or crashed repeat now counts as a failure in
+  pass^k. A provider error (rate limit, outage) is excluded and reported as `n_excluded_provider`. A
+  harness problem (setup failed, cancelled) is excluded and reported as `n_excluded_harness`. Both
+  counts appear in the report only when non-zero. New helpers: `case_label`, percentiles with the
+  n >= 59 rule, a p95 gate and a per-call latency gate, and cost from recorded usage (unknown cost is
+  `None`, never zero). Multi-agent: an optional `Step.agent`, a redundancy ratio and an error
+  amplification ratio. Neither ratio is wired into case files yet.
 - **Agent unit testing.** `disseqt_agent_testing.models` (frozen test-case, run and verdict models),
   `disseqt_agent_testing.harness` (`build_test_orchestrator`: run an agent offline with fake tools and a
   scripted `FakeLLM`, record every step) and `disseqt_agent_testing.assertions` (`assert_agent`, `evaluate`,

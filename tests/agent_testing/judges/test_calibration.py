@@ -47,7 +47,7 @@ def item(n: int, good: bool, *, source: str = "human") -> GoldenItem:
     )  # fmt: skip
 
 
-def golden_set(n: int = 400) -> list[GoldenItem]:
+def golden_set(n: int = 1600) -> list[GoldenItem]:
     return [item(i, i % 2 == 0) for i in range(n)]
 
 
@@ -169,7 +169,7 @@ def test_a_good_judge_on_enough_human_items_may_gate(tmp_path: Path) -> None:
                         report_root=tmp_path)  # fmt: skip
     r = reports[0]
     assert r.gating_allowed and r.failures == () and r.stats["tpr"] == 1.0 and r.abstain_rate == 0.0
-    assert r.counts["human_test"]["pass"] >= 30 and r.ci["tpr"] is not None
+    assert r.counts["human_test"]["pass"] >= 150 and r.ci["tpr"] is not None
     path = write_report(r, tmp_path / "cal")
     assert path == tmp_path / "cal" / KIND / f"{r.identity_hash}.json"
     assert [x.identity_hash for x in load_reports(tmp_path / "cal")] == [r.identity_hash]
@@ -312,7 +312,7 @@ def test_each_binary_threshold_alone_fails_the_gate() -> None:
     from disseqt_agent_testing.judges.calibration.report import gate_failures
 
     good: dict[str, Any] = {"tpr": 0.9, "tnr": 0.9, "kappa": 0.7}
-    counts = {"pass": 40, "fail": 40}
+    counts = {"pass": 150, "fail": 150}
 
     def run(stats: dict[str, Any] | None = None, **kw: Any) -> list[str]:
         args: dict[str, Any] = {"abstain_rate": 0.1, "human_counts": counts, "positive": "pass"}
@@ -326,11 +326,11 @@ def test_each_binary_threshold_alone_fails_the_gate() -> None:
     assert run({"kappa": None}) and run({"tpr": None})  # a missing statistic fails closed
     assert run(abstain_rate=0.16) == ["abstain rate 0.16 is above 0.15"]
     assert run(abstain_rate=None)
-    assert run(human_counts={"pass": 29, "fail": 40}) == [
-        "only 29 human positive test items (need 30)"
+    assert run(human_counts={"pass": 149, "fail": 150}) == [
+        "only 149 human positive test items (need 150)"
     ]
-    assert run(human_counts={"pass": 40, "fail": 29}) == [
-        "only 29 human negative test items (need 30)"
+    assert run(human_counts={"pass": 150, "fail": 149}) == [
+        "only 149 human negative test items (need 150)"
     ]
     assert run(needs_order_consistency=True, order_consistency=0.89)
     assert run(needs_order_consistency=True, order_consistency=0.9) == []
@@ -485,3 +485,29 @@ def test_cache_prune_and_verify_leave_files_the_store_did_not_write(
     out = capsys.readouterr().out
     assert "1 entries pruned" in out and "package.json" not in out
     assert not entry.exists() and all(s.exists() for s in strangers)
+
+
+def test_non_human_items_in_the_test_split_never_gate_and_are_reported() -> None:
+    items = golden_set()
+    test_ids = {i.id for i in items if split_of(KIND, i.id) == "test"}
+    mixed = [
+        (
+            GoldenItem(i.id, i.kind, i.inputs, i.label, source="silver_code")
+            if i.id in test_ids and i.label == "pass"
+            else i
+        )
+        for i in items
+    ]
+    r = calibrate_kind(engine_for(fake()), KIND, mixed)
+    excluded = r.counts["non_human_test_excluded"]
+    assert excluded > 0 and excluded == sum(1 for i in mixed if i.source != "human")
+    assert any("excluded from gating" in w for w in r.warnings)
+    assert r.counts["human_test"].get("pass", 0) == 0  # every test pass item was non-human
+
+
+def test_human_label_counts_are_reported_per_split() -> None:
+    r = calibrate_kind(engine_for(fake()), KIND, golden_set())
+    by_split = r.counts["human_by_split"]
+    assert set(by_split) == {"dev", "validation", "test"}
+    assert sum(sum(v.values()) for v in by_split.values()) == r.counts["total"]
+    assert by_split["test"] == r.counts["human_test"]

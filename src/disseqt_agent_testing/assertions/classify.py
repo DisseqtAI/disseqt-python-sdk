@@ -1,6 +1,6 @@
 """The turn classifier: label each turn ``call | ask | refuse | answer | empty``.
 
-Fixed precedence (plan 03 section 11): declared decision, write call, handoff, empty output,
+Fixed precedence: declared decision, write call, handoff, empty output,
 structured output, then lexicons over the cleaned text. Heuristic by nature: low confidence is
 reported, and a judge may be asked when one is configured.
 """

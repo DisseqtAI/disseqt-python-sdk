@@ -1,7 +1,7 @@
 """``build_test_orchestrator`` and ``Orchestrator``: run one agent invocation, offline, and return
 a frozen ``RunResult`` instead of raising for agent failures.
 
-Execution model (plan 02, sections 3b and 10):
+Execution model:
 * every run gets its **own daemon thread**; a sync agent runs there with no event loop running (so
   agents that call ``asyncio.run`` internally keep working) and an async agent runs under one
   ``asyncio.run`` (factory and all turns share a loop);

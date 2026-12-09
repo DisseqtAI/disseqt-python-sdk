@@ -13,6 +13,7 @@ from typing import Any
 
 from ..assertions import ExpectConfigError, aevaluate
 from ..assertions.judge import Judge
+from ..assertions.routing import route_events
 from ..harness import HarnessConfigError, Orchestrator
 from .config import SuiteConfig
 from .engine import (
@@ -35,6 +36,7 @@ from .engine import (
 from .events import CaseFinished, CaseStarted, RepeatFinished, SuiteFinished
 from .limiter import Limiter
 from .models import CaseResult, CaseSpec, SuiteResult
+from .overhead import apply_overheads, validate_overhead_pairs
 from .seeds import _CURRENT_REPEAT, RepeatContext
 
 
@@ -45,7 +47,10 @@ async def _unit_body(plan: Plan, r: int) -> UnitOutcome:
         result, plan.case.expect, case_id=plan.case.id, judge=plan.judge, config=plan.eval_config,
         fakes=orch.fakes,
     )  # fmt: skip
-    return outcome_of(r, result, report, plan.config)
+    outcome = outcome_of(r, result, report, plan.config)
+    if plan.case.overhead is not None:  # handoffs of this multi-agent run
+        outcome.handoffs = len(route_events(result.run, plan.eval_config))
+    return outcome
 
 
 async def arun_unit(plan: Plan, r: int, suite: SuiteState) -> UnitOutcome:
@@ -88,6 +93,7 @@ async def arun_suite(
     suite_deadline: float | None = None,
 ) -> SuiteResult:  # fmt: skip
     specs, errors = to_specs(cases, filter)
+    validate_overhead_pairs(specs)  # a missing baseline is a config error (exit 3)
     t0 = time.monotonic()
     suite = SuiteState(config, on_event)
     if suite_deadline is not None:
@@ -143,6 +149,7 @@ async def arun_suite(
             await asyncio.gather(*tasks, return_exceptions=True)  # cancelled in their own loop
         raise
     _abandon_all(plans, suite, results)
+    results = apply_overheads(results, specs)
     result = build_result(
         results, tuple(_with_collection(errors)), config, suite, t0, _zombies(plans)
     )

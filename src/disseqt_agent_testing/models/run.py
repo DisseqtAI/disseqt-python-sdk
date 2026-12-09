@@ -1,6 +1,6 @@
 """Run models: what happened when an agent was run.
 
-All frozen. The harness (plan 02) records steps privately and builds one ``AgentRun`` and one
+All frozen. The harness records steps privately and builds one ``AgentRun`` and one
 ``RunResult`` at the end; nothing outside the recorder ever holds a mutable trajectory.
 """
 
@@ -57,25 +57,49 @@ VIOLATION_CODES: tuple[str, ...] = (
     "unused_response",
     "listener_error",
     "steps_cap_exceeded",
+    # Token form: a model call refused because its projection would exceed the
+    # run's max_tokens budget. The run stops as aborted.
+    "budget.exceeded",
 )
 _CALL_STEP_KINDS = ("tool", "subagent")
 
 
 @dataclass(slots=True, frozen=True)
 class Usage:
-    """Token, latency and cost figures. Fields that are unknown stay at 0."""
+    """Token and latency figures of a model call, or the summed figures of a run.
+
+    Token counts are ``None`` when unknown and are never 0 by default: a call with no usage, or a
+    field the vendor did not report, stays unknown. ``input_tokens`` is the total input (uncached
+    plus cache reads and writes). ``reasoning_tokens`` is billed inside ``output_tokens``.
+    ``cost_usd`` is a legacy field kept so that records written before token-only accounting still
+    load. The harness never sets it, and agent-side metrics never sum it.
+    """
 
     _: KW_ONLY
-    input_tokens: int = 0
-    output_tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
     latency_s: float = 0.0
-    cost_usd: float = 0.0
+    cache_read_tokens: int | None = None
+    cache_write_5m_tokens: int | None = None
+    cache_write_1h_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    cost_usd: float | None = None  # legacy, not computed (see the docstring)
+
+    SERDE_OMIT_NONE: ClassVar[tuple[str, ...]] = (
+        "cache_read_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens", "reasoning_tokens",
+        "cost_usd",
+    )  # fmt: skip
 
     def __post_init__(self) -> None:
-        check_int(self.input_tokens, "Usage.input_tokens", minimum=0)
-        check_int(self.output_tokens, "Usage.output_tokens", minimum=0)
+        for name in ("input_tokens", "output_tokens"):
+            check_opt_int(getattr(self, name), f"Usage.{name}", minimum=0)
         set_field(self, "latency_s", check_number(self.latency_s, "Usage.latency_s", minimum=0))
-        set_field(self, "cost_usd", check_number(self.cost_usd, "Usage.cost_usd", minimum=0))
+        for name in (
+            "cache_read_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens", "reasoning_tokens",
+        ):  # fmt: skip
+            check_opt_int(getattr(self, name), f"Usage.{name}", minimum=0)
+        if self.cost_usd is not None:
+            set_field(self, "cost_usd", check_number(self.cost_usd, "Usage.cost_usd", minimum=0))
 
 
 @dataclass(slots=True, frozen=True)
@@ -98,10 +122,15 @@ class Step:
     parallel_group: int | None = None
     usage: Usage | None = None
     lossy: bool = False
+    # The sub-agent that made the call, for multi-agent runs. Optional and
+    # omitted from the encoding when unset, so single-agent runs keep their existing shape.
+    agent: str | None = None
     extra: JSONObject = field(default_factory=FrozenDict)
+    SERDE_OMIT_NONE: ClassVar[tuple[str, ...]] = ("agent",)
 
     def __post_init__(self) -> None:
         check_int(self.seq, "Step.seq", minimum=1)
+        check_opt_str(self.agent, "Step.agent")
         check_choice(self.kind, "Step.kind", STEP_KINDS)
         check_str(self.name, "Step.name")
         call_id = self.call_id or f"call-{self.seq}"

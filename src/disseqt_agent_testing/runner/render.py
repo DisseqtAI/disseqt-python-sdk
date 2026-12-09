@@ -117,9 +117,7 @@ def summary_table(result: SuiteResult, ascii_only: bool = False) -> list[str]:
     )  # fmt: skip
     u = result.judge_usage
     if u.calls or u.error_repeats:
-        out.append(
-            f"judge: {u.calls} calls, {u.tokens} tokens, ${u.cost_usd:.4f}, {u.error_repeats} error repeats"
-        )
+        out.append(f"judge: {u.calls} calls, {u.tokens} tokens, {u.error_repeats} error repeats")
     return out
 
 

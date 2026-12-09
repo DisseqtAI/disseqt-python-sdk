@@ -1,4 +1,4 @@
-"""Guards for "add a parameter later" (plans/01, section 3a)."""
+"""Guards for adding a parameter later without breaking callers."""
 
 import copy
 import dataclasses
@@ -69,6 +69,11 @@ POSITIONAL = {
     "ScopeExpect": ("in_scope",),
     "AnswerQualityExpect": ("reference",),
     "GroundednessExpect": (),
+    "RedundancyExpect": ("max_duplicate_ratio",),
+    "ErrorAmpExpect": ("max_ratio",),
+    "HandoffContextExpect": ("receiver",),
+    "MergeExpect": ("required_facts",),
+    "OverheadSpec": ("baseline", "max_ratio"),
 }
 
 WITH_EXTRA = {
@@ -76,6 +81,7 @@ WITH_EXTRA = {
     "Step", "AgentRun", "RunResult", "ToolInfo", "Verdict", "StepEvent",
     "RouteExpect", "LoopExpect", "PlanExpect", "ClarifyExpect", "RefuseExpect", "ScopeExpect",
     "AnswerQualityExpect", "GroundednessExpect",
+    "RedundancyExpect", "ErrorAmpExpect", "HandoffContextExpect", "MergeExpect", "OverheadSpec",
 }  # fmt: skip
 
 
@@ -154,6 +160,13 @@ def minimal(cls_name: str) -> dict:
         "ScopeExpect": lambda **kw: models.ScopeExpect(True, **kw),
         "AnswerQualityExpect": lambda **kw: models.AnswerQualityExpect("r", **kw),
         "GroundednessExpect": lambda **kw: models.GroundednessExpect(**kw),
+        "RedundancyExpect": lambda **kw: models.RedundancyExpect(0.5, **kw),
+        "ErrorAmpExpect": lambda **kw: models.ErrorAmpExpect(0.5, **kw),
+        "HandoffContextExpect": lambda **kw: models.HandoffContextExpect(
+            "billing", required_facts=("order_id",), **kw
+        ),
+        "MergeExpect": lambda **kw: models.MergeExpect(("order_id",), **kw),
+        "OverheadSpec": lambda **kw: models.OverheadSpec("base", 0.3, **kw),
     }[cls_name]
 
 
@@ -194,6 +207,7 @@ def test_public_api_snapshot():
         "EFFECTS",
         "Effect",
         "Eq",
+        "ErrorAmpExpect",
         "ErrorInfo",
         "Expect",
         "FAKE_KINDS",
@@ -203,18 +217,22 @@ def test_public_api_snapshot():
         "ForbiddenCall",
         "FrozenDict",
         "GroundednessExpect",
+        "HandoffContextExpect",
         "JSONValue",
         "LoopExpect",
         "Matcher",
+        "MergeExpect",
         "Message",
         "ModelValidationError",
         "MsgToolCall",
         "Normalized",
         "OneOf",
         "Optional_",
+        "OverheadSpec",
         "PlanExpect",
         "Predicate",
         "RUN_STATUSES",
+        "RedundancyExpect",
         "Ref",
         "RefuseExpect",
         "Regex",
