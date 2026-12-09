@@ -1,4 +1,4 @@
-"""Errors and exact message texts of the harness (snapshot-tested; see plan 02 section 13)."""
+"""Errors and exact message texts of the harness (snapshot-tested)."""
 
 from typing import Any
 
@@ -121,3 +121,16 @@ W_NO_MODEL_CAPTURE = (
 )
 W_NONE_ANSWER = "agent returned None"
 W_LOSSY_ANSWER = "final answer is not JSON-serializable; stored lossy repr"
+
+
+class BudgetStopError(RunAbortedError):
+    """The harness refused a model call that would exceed ``max_tokens`` and stopped the run.
+
+    Derives from ``RunAbortedError`` (a ``BaseException``), so the agent cannot swallow it. The
+    result has status ``"aborted"`` and a ``budget.exceeded`` violation.
+    """
+
+    def __init__(self, trace_id: str, message: str):
+        BaseException.__init__(self, message)
+        self.trace_id = trace_id
+        self.max_steps = 0

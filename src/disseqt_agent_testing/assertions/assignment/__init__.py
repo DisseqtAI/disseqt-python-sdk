@@ -290,7 +290,7 @@ def assign(
         solved = [(i, j) for i, j in backend(weights) if weights[i][j] > 0]
         pairs_idx = _canonical(solved, slots, m, evals)
 
-    # Phase B: rebind expectation Refs to the calls actually assigned, without re-solving.
+    # Rebind expectation Refs to the calls actually assigned, without re-solving.
     bound_lists: dict[str, list[Step]] = {}
     for i, j in pairs_idx:
         bound_lists.setdefault(slots[i].expect_id, []).append(calls[j])
@@ -304,7 +304,7 @@ def assign(
         if _has_expect_ref(slot.expect, ids):
             ev = pair_eval(slot.expect, call, rctx, config.min_pair_score)
         if config.use_judge and judge is not None and _has_semantic(slot.expect):
-            # Phase C: judge only the matched pairs (after the Ref rebind, without re-solving), so
+            # Judge only the matched pairs (after the Ref rebind, without re-solving), so
             # the judge never runs on every slot x call combination.
             rctx.judge_phase = True
             ev = pair_eval(slot.expect, call, rctx, config.min_pair_score)

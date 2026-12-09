@@ -92,8 +92,8 @@ class TestStep:
 class TestUsage:
     def test_defaults_and_validation(self):
         usage = Usage()
-        assert (usage.input_tokens, usage.output_tokens) == (0, 0)
-        assert (usage.latency_s, usage.cost_usd) == (0.0, 0.0)
+        assert (usage.input_tokens, usage.output_tokens) == (None, None)  # unknown, never 0
+        assert (usage.latency_s, usage.cost_usd) == (0.0, None)
         for kwargs in (
             {"input_tokens": -1},
             {"output_tokens": True},

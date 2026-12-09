@@ -165,8 +165,7 @@
     "usage": {
       "input_tokens": 10,
       "output_tokens": 5,
-      "latency_s": 0.0,
-      "cost_usd": 0.0
+      "latency_s": 0.0
     },
     "error": null,
     "extra": {

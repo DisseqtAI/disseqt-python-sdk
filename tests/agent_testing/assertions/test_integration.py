@@ -1,4 +1,4 @@
-"""Plan 02 acceptance (T48-T50) and plan 03 integration (I-01 ... I-08) with the real harness."""
+"""Acceptance and integration tests with the real harness."""
 
 import asyncio
 import functools

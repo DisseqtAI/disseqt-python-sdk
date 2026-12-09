@@ -8,7 +8,10 @@ from ..config import EvalConfig
 from .base import BaseMetric, EvalContext, MetricResult, first_reason, rollup
 from .registry import register_metric
 
-FIELDS = ("max_steps", "max_tool_calls", "max_llm_calls", "max_tokens", "max_latency_s")
+FIELDS = (
+    "max_steps", "max_tool_calls", "max_llm_calls", "max_tokens", "max_latency_s",
+    "max_call_latency_s",
+)  # fmt: skip
 
 
 @register_metric("budgets", "1")
@@ -106,6 +109,8 @@ class Budgets(BaseMetric):
         return self._bound(ctx, "max_llm_calls", n, ctx.expect.max_llm_calls or 0)
 
     def _max_tokens(self, ctx: EvalContext) -> MetricResult:
+        """A call is counted only when both its input and output counts are known. An
+        unknown count is never zero: a run with unknown counts can fail, but never pass."""
         limit = ctx.expect.max_tokens or 0
         if not ctx.run.model_steps_captured:
             return self._comp(
@@ -113,8 +118,12 @@ class Budgets(BaseMetric):
                 reason="model calls not captured",
             )  # fmt: skip
         model = [s for s in ctx.run.steps if s.kind == "model"]
-        known = [s for s in model if s.usage is not None]
-        used = sum(s.usage.input_tokens + s.usage.output_tokens for s in known if s.usage)
+        known = [
+            s.usage for s in model
+            if s.usage is not None and s.usage.input_tokens is not None
+            and s.usage.output_tokens is not None
+        ]  # fmt: skip
+        used = sum((u.input_tokens or 0) + (u.output_tokens or 0) for u in known)
         missing = len(model) - len(known)
         if not known:
             return self._comp(
@@ -129,6 +138,29 @@ class Budgets(BaseMetric):
             )  # fmt: skip
         note = " (lower bound: usage missing for some calls)" if missing else ""
         return self._bound(ctx, "max_tokens", used, limit, note)
+
+    def _max_call_latency_s(self, ctx: EvalContext) -> MetricResult:
+        """Every model call's duration against the limit, gated only on a finished
+        run (``gate_call_latency_ms``). Run durations come from the run clock, so a
+        ``VirtualClock`` makes the gate deterministic."""
+        from ...runner.stats import gate_call_latency_ms  # lazy: runner imports assertions
+
+        limit_ms = (ctx.expect.max_call_latency_s or 0.0) * 1000.0
+        status = ctx.result.status if ctx.result is not None else "finished"
+        model = [s for s in ctx.run.steps if s.kind == "model"]
+        gates = [gate_call_latency_ms(s.duration_ms, limit_ms, status) for s in model]
+        if not gates or all(g == "not_gated" for g in gates):
+            return self._comp(
+                ctx, "max_call_latency_s", status="skipped", reason_code="data_unavailable",
+                reason="no finished run with a measured model call",
+            )  # fmt: skip
+        worst = max(s.duration_ms or 0.0 for s in model)
+        if "fail" in gates:
+            return self._bound(ctx, "max_call_latency_s", worst / 1000.0, limit_ms / 1000.0)
+        return self._comp(
+            ctx, "max_call_latency_s", status="ok", value=1.0, passed=True,
+            details={"used": worst / 1000.0, "limit": limit_ms / 1000.0},
+        )  # fmt: skip
 
     def _max_latency_s(self, ctx: EvalContext) -> MetricResult:
         limit = ctx.expect.max_latency_s or 0.0

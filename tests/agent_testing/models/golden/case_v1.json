@@ -292,6 +292,7 @@
       }
     ],
     "max_steps": 10,
+    "reference_steps": null,
     "max_tool_calls": {
       "get_*": 2,
       "issue_refund": 1

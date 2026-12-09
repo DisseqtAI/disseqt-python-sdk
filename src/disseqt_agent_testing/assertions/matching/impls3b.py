@@ -312,7 +312,9 @@ def _semantic(m: Semantic, actual: Any, path: Segments, ctx: MatchContext) -> li
 
     shown = describe(m)
     judging = ctx.judge_phase and ctx.judge is not None and ctx.use_judge
-    if not judging:  # no judge, or still scoring candidate pairs (phase C judges matched pairs)
+    if (
+        not judging
+    ):  # no judge, or still scoring candidate pairs (the judging pass judges matched pairs)
         return [
             MatchResult(
                 "skipped", None, 1.0, "judge_unavailable", path, shown, actual, "needs a judge"

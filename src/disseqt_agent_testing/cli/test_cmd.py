@@ -1,7 +1,8 @@
 """``disseqt test``: run agent case files with or without pytest and exit meaningfully.
 
 Exit codes: 0 passed, 1 failed, 2 incomplete (including a timeout or cancellation), 3
-configuration, usage or collection problem, 4 internal error, 5 no cases ran, 130 interrupted.
+configuration, usage or collection problem, 4 internal error, 5 no cases ran, 6 baseline
+regression, 130 interrupted.
 Both modes produce the same ``SuiteResult`` and exit code.
 """
 
@@ -23,7 +24,7 @@ USAGE_EXIT = 3  # argparse's own 2 would collide with "incomplete"
 EPILOG = """\
 exit codes: 0 passed; 1 failed; 2 incomplete (undecidable, timed out or cancelled); 3 usage,
 configuration or collection problem; 4 internal error; 5 no cases ran (none selected, or every
-case skipped); 130 interrupted.
+case skipped); 6 baseline regression (--baseline); 130 interrupted.
 
 Arguments after a bare '--' go to pytest unchanged (disseqt test cases -- -n 2).
 
@@ -73,7 +74,91 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-pytest", action="store_true", help="run without pytest (no conftest, no xdist)"
     )
+    p.add_argument("--junit", metavar="PATH", help="write a JUnit XML report here")
+    p.add_argument("--markdown", metavar="PATH", help="write a Markdown summary here")
+    p.add_argument(
+        "--baseline", metavar="PATH", help="compare with this baseline; a regression exits 6"
+    )
+    p.add_argument(
+        "--update-baseline", action="store_true",
+        help="write this run to --baseline (refused when the run fails the gate)",
+    )  # fmt: skip
+    p.add_argument(
+        "--accept-regressions", action="store_true",
+        help="with --update-baseline, write even when the run fails the gate",
+    )  # fmt: skip
+    p.add_argument(
+        "--strict-baseline", action="store_true",
+        help="a baseline case missing from this run is a regression",
+    )  # fmt: skip
+    p.add_argument(
+        "--baseline-drop", type=float, metavar="FLOAT",
+        help="pass^k fall that counts as a regression (default 0.2)",
+    )  # fmt: skip
     return p
+
+
+def _check_report_flags(parser: argparse.ArgumentParser, ns: argparse.Namespace) -> None:
+    if ns.update_baseline and not ns.baseline:
+        parser.error("--update-baseline needs --baseline PATH")
+    if ns.accept_regressions and not ns.update_baseline:
+        parser.error("--accept-regressions needs --update-baseline")
+    if ns.strict_baseline and not ns.baseline:
+        parser.error("--strict-baseline needs --baseline PATH")
+    if ns.baseline_drop is not None and not ns.baseline:
+        parser.error("--baseline-drop needs --baseline PATH")
+
+
+def _report_outputs(ns: argparse.Namespace, result: Any, code: int) -> int:
+    """Write JUnit, Markdown and baseline outputs for one finished run and apply the baseline
+    gate. Shared by both modes, so they produce the same files and the same exit code."""
+    from ..report import (
+        BaselineError,
+        compare,
+        gate_code,
+        read_baseline,
+        write_baseline,
+        write_junit,
+        write_markdown,
+    )  # fmt: skip
+    from ..report.baseline import DEFAULT_DROP
+
+    comparison = None
+    base = Path(ns.baseline).absolute() if ns.baseline else None
+    if base is not None and not (ns.update_baseline and not base.exists()):
+        try:
+            baseline = read_baseline(base)
+        except BaselineError as exc:
+            print(f"disseqt: {exc}", file=sys.stderr)
+            return USAGE_EXIT
+        drop = DEFAULT_DROP if ns.baseline_drop is None else ns.baseline_drop
+        comparison = compare(
+            result, baseline, drop_threshold=drop, strict_missing=bool(ns.strict_baseline)
+        )
+    gate = comparison
+    if ns.update_baseline and base is not None:
+        fails_gate = code != 0 or (comparison is not None and comparison.regression)
+        if fails_gate and not ns.accept_regressions:
+            print(
+                "disseqt: baseline not updated: this run fails the gate "
+                "(pass --accept-regressions to write it anyway)",
+                file=sys.stderr,
+            )
+        else:
+            write_baseline(result, base, suite_name=base.stem)
+            print(f"disseqt: wrote baseline {base}")
+            gate = None  # an accepted run becomes the new reference and passes the gate
+    try:
+        if ns.junit:
+            write_junit(result, Path(ns.junit).absolute())
+            print(f"disseqt: wrote {ns.junit}")
+        if ns.markdown:
+            write_markdown(result, Path(ns.markdown).absolute(), comparison)
+            print(f"disseqt: wrote {ns.markdown}")
+    except OSError as exc:
+        print(f"disseqt: cannot write report: {exc.strerror or exc}", file=sys.stderr)
+        return USAGE_EXIT
+    return gate_code(code, gate)
 
 
 def _plugin_autoloaded() -> bool:
@@ -219,9 +304,12 @@ def run_pytest_mode(ns: argparse.Namespace) -> int:
                     shutil.copyfile(out, dest)
                 except OSError as exc:
                     return _write_failed(str(ns.output), exc)
-        return exit_code_for(
+        final = exit_code_for(
             result, pytest_code=code, interrupted=probe.interrupted, plain_failed=probe.plain_failed
         )
+        if result is None:
+            return final
+        return _report_outputs(ns, result, final)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -302,7 +390,7 @@ def run_direct_mode(ns: argparse.Namespace) -> int:
         except OSError as exc:
             return _write_failed(ns.output, exc)
         print(f"disseqt: wrote {ns.output}")
-    return exit_code_for(result)
+    return _report_outputs(ns, result, exit_code_for(result))
 
 
 def run_test_command(argv: list[str]) -> int:
@@ -312,8 +400,10 @@ def run_test_command(argv: list[str]) -> int:
         argv, passthrough = argv[:cut], argv[cut + 1 :]
     else:
         passthrough = []
+    parser = build_parser()
     try:
-        ns = build_parser().parse_args(argv)
+        ns = parser.parse_args(argv)
+        _check_report_flags(parser, ns)
     except SystemExit as exc:  # --help (0) or a usage error (3)
         return exc.code if isinstance(exc.code, int) else 0
     ns.passthrough = passthrough

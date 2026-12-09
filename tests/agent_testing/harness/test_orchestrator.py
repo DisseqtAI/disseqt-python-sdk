@@ -263,7 +263,7 @@ def test_t66_a_clock_and_id_factory_make_runs_reproducible() -> None:
 
 
 def test_t48_t49_t50_harness_half_of_the_refund_proof() -> None:
-    """The assertion halves (assert_agent) arrive with plan 03; this pins what they will read."""
+    """Pins what the assertion halves (assert_agent) will read."""
     ok = refund().run("refund order A12")
     assert [s.name for s in ok.run.steps] == ["get_order", "check_policy", "issue_refund"]
     # T48: the refund amount comes from the order (the data Ref will point at)

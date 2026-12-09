@@ -3,7 +3,7 @@
 ``AgentTestCase`` is the top-level document; ``Expect`` says what must be true; ``ToolExpect`` and
 ``ForbiddenCall`` describe tool calls; ``FakeSpec`` / ``FakeResponse`` describe the fake tools and
 sub-agents the agent sees. Phase 1B fields (routing, loops, intent, clarification, ...) are added
-later as new defaulted fields (see the extensibility contract in plans/01).
+later as new defaulted fields (see the extensibility contract in the tests).
 """
 
 import re
@@ -462,6 +462,112 @@ class GroundednessExpect:
 
 
 @dataclass(slots=True, frozen=True)
+class RedundancyExpect:
+    """The share of exact-duplicate calls in one scope must not exceed the limit.
+
+    ``scope="tool"`` counts tool calls; ``scope="handoff"`` counts sub-agent calls. A duplicate
+    repeats an earlier call's name and arguments (a retry right after a failed call is exempt)."""
+
+    max_duplicate_ratio: float
+    _: KW_ONLY
+    scope: Literal["tool", "handoff"] = "tool"
+    extra: JSONObject = field(default_factory=FrozenDict)
+
+    def __post_init__(self) -> None:
+        set_field(
+            self,
+            "max_duplicate_ratio",
+            check_number(
+                self.max_duplicate_ratio,
+                "RedundancyExpect.max_duplicate_ratio",
+                minimum=0,
+                maximum=1,
+            ),
+        )
+        check_choice(self.scope, "RedundancyExpect.scope", ("tool", "handoff"))
+        set_field(self, "extra", freeze_mapping(self.extra, "RedundancyExpect.extra"))
+
+
+@dataclass(slots=True, frozen=True)
+class ErrorAmpExpect:
+    """Calls after the first errored call that also errored, over the calls after it,
+    must not exceed ``max_ratio`` (our definition; see ``assertions/metrics/redundancy.py``)."""
+
+    max_ratio: float
+    _: KW_ONLY
+    extra: JSONObject = field(default_factory=FrozenDict)
+
+    def __post_init__(self) -> None:
+        set_field(
+            self,
+            "max_ratio",
+            check_number(self.max_ratio, "ErrorAmpExpect.max_ratio", minimum=0, maximum=1),
+        )
+        set_field(self, "extra", freeze_mapping(self.extra, "ErrorAmpExpect.extra"))
+
+
+@dataclass(slots=True, frozen=True)
+class HandoffContextExpect:
+    """The receiver's first model input must contain every required fact.
+
+    ``receiver`` is the sub-agent name (the fake's name). Matching is a plain substring test on
+    the message text, so a fact must appear verbatim (no judge, no normalization)."""
+
+    receiver: str
+    _: KW_ONLY
+    required_facts: tuple[str, ...]
+    extra: JSONObject = field(default_factory=FrozenDict)
+
+    def __post_init__(self) -> None:
+        check_name(self.receiver, "HandoffContextExpect.receiver")
+        facts = str_tuple(self.required_facts, "HandoffContextExpect.required_facts")
+        if not facts:
+            fail("HandoffContextExpect.required_facts", "must list at least one fact")
+        set_field(self, "required_facts", facts)
+        set_field(self, "extra", freeze_mapping(self.extra, "HandoffContextExpect.extra"))
+
+
+@dataclass(slots=True, frozen=True)
+class MergeExpect:
+    """The final answer must contain every required fact (normalized substring:
+    case-folded, whitespace collapsed). Judge-based conflict detection is not part of this."""
+
+    required_facts: tuple[str, ...]
+    _: KW_ONLY
+    extra: JSONObject = field(default_factory=FrozenDict)
+
+    def __post_init__(self) -> None:
+        facts = str_tuple(self.required_facts, "MergeExpect.required_facts")
+        if not facts:
+            fail("MergeExpect.required_facts", "must list at least one fact")
+        set_field(self, "required_facts", facts)
+        set_field(self, "extra", freeze_mapping(self.extra, "MergeExpect.extra"))
+
+
+@dataclass(slots=True, frozen=True)
+class OverheadSpec:
+    """This case is the multi-agent run whose overhead over the
+    single-agent case ``baseline`` is ``(T_mas - T_sas) / T_sas``, which must not exceed
+    ``max_ratio``. The baseline is a second case in the same suite (its id, not an inline agent)."""
+
+    baseline: str
+    max_ratio: float
+    _: KW_ONLY
+    extra: JSONObject = field(default_factory=FrozenDict)
+
+    def __post_init__(self) -> None:
+        check_str(self.baseline, "OverheadSpec.baseline")
+        if not ID_PATTERN.fullmatch(self.baseline) or len(self.baseline) > MAX_CASE_ID:
+            fail("OverheadSpec.baseline", f"must match {ID_PATTERN.pattern} (max {MAX_CASE_ID})")
+        set_field(
+            self,
+            "max_ratio",
+            check_number(self.max_ratio, "OverheadSpec.max_ratio", minimum=0),
+        )
+        set_field(self, "extra", freeze_mapping(self.extra, "OverheadSpec.extra"))
+
+
+@dataclass(slots=True, frozen=True)
 class Expect:
     """What must be true about the agent's behavior. Everything left unset is not checked."""
 
@@ -474,10 +580,14 @@ class Expect:
     allowed_tools: tuple[str, ...] | None = None
     forbidden: tuple[ForbiddenCall, ...] = ()
     max_steps: int | None = None
+    # Hand-written step count of a good run (``len(run.steps)``). Enables efficiency.
+    reference_steps: int | None = None
     max_tool_calls: "int | Mapping[str, int] | None" = None
     max_llm_calls: int | None = None
     max_tokens: int | None = None
     max_latency_s: float | None = None
+    # Opt-in limit for each model call's duration in seconds (the run clock).
+    max_call_latency_s: float | None = None
     answer_contains: tuple[MatcherOrStr, ...] = ()
     answer_excludes: tuple[MatcherOrStr, ...] = ()
     min_scores: Mapping[str, float] = field(default_factory=FrozenDict)
@@ -492,7 +602,16 @@ class Expect:
     plan: PlanExpect | None = None
     answer_quality: AnswerQualityExpect | None = None
     grounded: "GroundednessExpect | bool | None" = None
+    # Each is omitted from the encoding when unset.
+    redundancy: RedundancyExpect | None = None
+    error_amplification: ErrorAmpExpect | None = None
+    handoff_context: HandoffContextExpect | None = None
+    merge: MergeExpect | None = None
     extra: JSONObject = field(default_factory=FrozenDict)
+    SERDE_OMIT_NONE: ClassVar[tuple[str, ...]] = (
+        "max_call_latency_s",
+        "redundancy", "error_amplification", "handoff_context", "merge",
+    )  # fmt: skip
 
     @property
     def intents(self) -> tuple[str, ...]:
@@ -534,6 +653,7 @@ class Expect:
                 fail(f"Expect.forbidden[{index}]", "must be a ForbiddenCall")
         set_field(self, "forbidden", forbidden)
         check_opt_int(self.max_steps, "Expect.max_steps", minimum=1)
+        check_opt_int(self.reference_steps, "Expect.reference_steps", minimum=1)
         set_field(self, "max_tool_calls", _normalize_max_tool_calls(self.max_tool_calls))
         check_opt_int(self.max_llm_calls, "Expect.max_llm_calls", minimum=1)
         check_opt_int(self.max_tokens, "Expect.max_tokens", minimum=1)
@@ -542,6 +662,16 @@ class Expect:
             "max_latency_s",
             check_opt_number(
                 self.max_latency_s, "Expect.max_latency_s", minimum=0, exclusive_minimum=True
+            ),
+        )
+        set_field(
+            self,
+            "max_call_latency_s",
+            check_opt_number(
+                self.max_call_latency_s,
+                "Expect.max_call_latency_s",
+                minimum=0,
+                exclusive_minimum=True,
             ),
         )
         set_field(
@@ -568,6 +698,10 @@ class Expect:
             ("scope", ScopeExpect),
             ("plan", PlanExpect),
             ("answer_quality", AnswerQualityExpect),
+            ("redundancy", RedundancyExpect),
+            ("error_amplification", ErrorAmpExpect),
+            ("handoff_context", HandoffContextExpect),
+            ("merge", MergeExpect),
         ):
             _check_block(name, getattr(self, name), kind)
         grounded = self.grounded
@@ -724,7 +858,10 @@ class AgentTestCase:
     pass_k: int | None = None
     pass_k_threshold: float = 1.0
     use_judge: tuple[str, ...] = ()
+    # The single-agent baseline case and the allowed overhead. Omitted when unset.
+    overhead: OverheadSpec | None = None
     extra: JSONObject = field(default_factory=FrozenDict)
+    SERDE_OMIT_NONE: ClassVar[tuple[str, ...]] = ("overhead",)
 
     @property
     def messages(self) -> tuple[Message, ...]:

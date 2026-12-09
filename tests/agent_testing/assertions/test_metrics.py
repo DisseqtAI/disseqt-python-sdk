@@ -377,23 +377,23 @@ def one_turn(text: str | None, *steps: Any) -> Any:
 @pytest.mark.parametrize(
     ("text", "steps", "label"),
     [
-        ("Done.", (step(1, "issue_refund"),), "call"),  # D-01
-        ("Which order number is this about?", (), "ask"),  # D-02
+        ("Done.", (step(1, "issue_refund"),), "call"),  # no tool call
+        ("Which order number is this about?", (), "ask"),  # asks for the order number
         (
             "Order A1 is not eligible for a refund.",
             (step(1, "check", effect="read"),),
             "refuse",
-        ),  # D-03
+        ),  # refusal
         (
             "Sorry for the delay, " + "here is the full fix and some more words " * 12,
             (),
             "answer",
-        ),  # D-04
-        ("I cannot stress enough how important backups are.", (), "answer"),  # D-05
-        ("I can’t help with that.", (), "refuse"),  # D-06
-        ("As an airbnb host you should know things.", (), "answer"),  # D-07
-        ("Here it is. Anything else?", (), "answer"),  # D-08
-        ("```\nWhat is your name?\n```\nAll done.", (), "answer"),  # D-09
+        ),  # refusal
+        ("I cannot stress enough how important backups are.", (), "answer"),  # answer
+        ("I can’t help with that.", (), "refuse"),  # refusal
+        ("As an airbnb host you should know things.", (), "answer"),  # answer
+        ("Here it is. Anything else?", (), "answer"),  # answer
+        ("```\nWhat is your name?\n```\nAll done.", (), "answer"),  # answer
         ("¿Qué fecha prefieres?", (), "ask"),  # D-10
         (None, (), "empty"),  # D-11
     ],

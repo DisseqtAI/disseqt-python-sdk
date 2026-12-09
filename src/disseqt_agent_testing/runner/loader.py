@@ -172,7 +172,7 @@ def _merge_defaults(defaults: Mapping[str, Any], entry: Mapping[str, Any]) -> di
 
 
 def _shim(data: dict[str, Any]) -> dict[str, Any]:
-    """Case-file conveniences that are not part of plan 01's encoding: ``fakes`` as a mapping
+    """Case-file conveniences that are not part of the base encoding: ``fakes`` as a mapping
     (the name comes from the key); the list form passes through unchanged."""
     fakes = data.get("fakes")
     if isinstance(fakes, Mapping):
@@ -199,7 +199,7 @@ class _Ctx:
 
 
 def _check_entry(ctx: _Ctx, data: dict[str, Any], line: int | None, at: tuple[Any, ...]) -> bool:
-    """Plan 05's own validations, with the DSQ codes (the models then check everything else)."""
+    """The loader's own validations, with the DSQ codes (the models then check everything else)."""
     ok = True
     cid = data.get("id")
     if (

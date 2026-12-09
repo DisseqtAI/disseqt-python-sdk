@@ -1,4 +1,4 @@
-"""Extensibility guards (plan 02 section 6a): T59-T69. New parameters must never break callers."""
+"""Extensibility guards: new parameters must never break callers."""
 
 import dataclasses
 import json

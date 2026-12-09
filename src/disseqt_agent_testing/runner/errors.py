@@ -1,4 +1,4 @@
-"""DSQ-* codes and their fixed message texts (plan 05 section 12). Consumers handle an unknown
+"""DSQ-* codes and their fixed message texts. Consumers handle an unknown
 code with a generic line."""
 
 from dataclasses import dataclass

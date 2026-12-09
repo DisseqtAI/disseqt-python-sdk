@@ -33,7 +33,7 @@ NOT_RUN_REASONS = (
     "only_repeat",
 )
 VOLATILE_KEYS = frozenset(
-    {"suite_id", "created_at", "duration_ms", "environment", "trace_id", "max_workers"}
+    {"suite_id", "created_at", "duration_ms", "environment", "trace_id", "max_workers", "latency"}
 )
 CASE_ERROR_REASONS_EXIT3 = (
     "harness_config",
@@ -75,7 +75,7 @@ RUN_BLOCK_KEYS = ("agent", "llm", "timeout_s", "skip", "xfail", "requires", "ext
 @dataclass(frozen=True, slots=True)
 class RunBlock:
     """Per-case runner settings (the ``run:`` block of a case file). A new runner setting is a new
-    defaulted field here; plan 01's ``AgentTestCase`` never learns about it."""
+    defaulted field here; ``AgentTestCase`` never learns about it."""
 
     _: KW_ONLY
     agent: str | None = None  # "module:attr"
@@ -99,11 +99,12 @@ class RunBlock:
         object.__setattr__(self, "extra", freeze_mapping(self.extra, "RunBlock.extra"))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "agent": self.agent, "llm": None if self.llm is None else normalize(list(self.llm)),
             "timeout_s": self.timeout_s, "skip": self.skip, "xfail": self.xfail,
             "requires": list(self.requires), "extra": normalize(self.extra),
         }  # fmt: skip
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "RunBlock":
@@ -159,6 +160,10 @@ class RepeatRecord:
     judge_cost_unknown: int = 0
     judge_error: bool = False
     report: DecisionReport | None = None
+    # ``provider`` | ``agent`` | ``unknown`` for a run that raised; None otherwise.
+    error_kind: str | None = None
+    # Route events of the run (only for cases that declare overhead); None otherwise.
+    handoffs: int | None = None
 
     def __post_init__(self) -> None:
         if self.status not in REPEAT_STATUSES:
@@ -175,6 +180,8 @@ class RepeatRecord:
             "judge_cost_usd": round6(self.judge_cost_usd), "judge_cost_unknown": self.judge_cost_unknown,
             "judge_error": self.judge_error,
             "report": None if self.report is None else self.report.to_dict(),
+            **({"error_kind": self.error_kind} if self.error_kind is not None else {}),
+            **({"handoffs": self.handoffs} if self.handoffs is not None else {}),
         }  # fmt: skip
 
     @classmethod
@@ -190,6 +197,7 @@ class RepeatRecord:
             judge_cost_unknown=int(data.get("judge_cost_unknown", 0)),
             judge_error=bool(data.get("judge_error", False)),
             report=None if report is None else DecisionReport.from_dict(report),
+            error_kind=data.get("error_kind"), handoffs=data.get("handoffs"),
         )  # fmt: skip
 
 
@@ -281,9 +289,21 @@ class Aggregate:
     flaky_cases: tuple[str, ...] = ()
     consistently_failing: tuple[str, ...] = ()
     pass_hat_k_curve: tuple[tuple[int, float], ...] = ()
+    # Suite-level pass^k interval at one k, with ``k`` and the SuiteCI keys. Omitted
+    # when no task had d >= k, so older reports keep their shape.
+    pass_hat_k_ci: dict[str, Any] | None = None
+    # Latency over finished runs (seconds). Omitted when no run finished. Wall-clock
+    # timing, so it is left out of equality (two runs of one suite never share it).
+    latency: dict[str, Any] | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        if self.pass_hat_k_ci is not None:
+            extra["pass_hat_k_ci"] = dict(self.pass_hat_k_ci)
+        if self.latency is not None:
+            extra["latency"] = dict(self.latency)
         return {
+            **extra,
             "mean_pass_at_1": _r(self.mean_pass_at_1), "mean_pass_hat_k": _r(self.mean_pass_hat_k),
             "flaky_cases": list(self.flaky_cases), "consistently_failing": list(self.consistently_failing),
             "pass_hat_k_curve": [[k, round6(v)] for k, v in self.pass_hat_k_curve],
@@ -291,10 +311,14 @@ class Aggregate:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Aggregate":
+        ci = data.get("pass_hat_k_ci")
+        lat = data.get("latency")
         return cls(
             data.get("mean_pass_at_1"), data.get("mean_pass_hat_k"), tuple(data.get("flaky_cases", ())),
             tuple(data.get("consistently_failing", ())),
             tuple((int(k), float(v)) for k, v in data.get("pass_hat_k_curve", ())),
+            pass_hat_k_ci=None if ci is None else dict(ci),
+            latency=None if lat is None else dict(lat),
         )  # fmt: skip
 
 

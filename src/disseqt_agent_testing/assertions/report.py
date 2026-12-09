@@ -128,7 +128,7 @@ class DecisionReport:
 
 @dataclass(slots=True, frozen=True)
 class RepeatReport:
-    """Schema only: plan 05 builds it from several ``DecisionReport``s."""
+    """Schema only: it is built from several ``DecisionReport``s."""
 
     n: int
     _: KW_ONLY
@@ -145,9 +145,47 @@ class RepeatReport:
     failure_codes: JSONObject = field(default_factory=FrozenDict)
     outcome: str = "incomplete"
     worst: str | None = None
+    # Repeats left out of the denominator (see the denominator policy). Serialized only when non-zero, so
+    # reports without exclusions stay byte-identical to the existing goldens.
+    n_excluded_provider: int = 0
+    n_excluded_harness: int = 0
+    # Share of decided repeats within their budgets, with the counts behind it.
+    # ``rate``, ``n_measured``, ``n_unmeasured``. Absent (``None``) when no repeat had a budget check.
+    budget_compliance: dict[str, Any] | None = None
+    # Aggregates of efficiency (over passed repeats), recovery and wasted calls. Each
+    # key appears only when its metric applied to at least one repeat.
+    trace_metrics: dict[str, Any] | None = None
+
+    @property
+    def case_label(self) -> str:
+        """``all_pass`` | ``all_fail`` | ``mixed`` | ``undecided``. Not serialized."""
+        decided = self.n_passed + self.n_failed
+        if decided == 0:
+            return "undecided"
+        if self.n_failed == 0:
+            return "all_pass"
+        if self.n_passed == 0:
+            return "all_fail"
+        return "mixed"
 
     def to_dict(self) -> dict[str, Any]:
+        extra: dict[str, Any] = {}
+        if self.n_excluded_provider:
+            extra["n_excluded_provider"] = self.n_excluded_provider
+        if self.n_excluded_harness:
+            extra["n_excluded_harness"] = self.n_excluded_harness
+        if self.trace_metrics is not None:
+            extra["trace_metrics"] = dict(self.trace_metrics)
+        if self.budget_compliance is not None:
+            bc = self.budget_compliance
+            rate = bc.get("rate")
+            extra["budget_compliance"] = {
+                "rate": None if rate is None else _r6(float(rate)),
+                "n_measured": int(bc["n_measured"]),
+                "n_unmeasured": int(bc["n_unmeasured"]),
+            }
         return {
+            **extra,
             "n": self.n, "n_passed": self.n_passed, "n_failed": self.n_failed,
             "n_incomplete": self.n_incomplete, "k": self.k, "threshold": round6(float(self.threshold)),
             "pass_at_1": _r6(self.pass_at_1), "pass_hat_k": _r6(self.pass_hat_k),
@@ -168,6 +206,10 @@ class RepeatReport:
             wilson_95=None if wilson is None else (float(wilson[0]), float(wilson[1])),
             decision_histogram=data.get("decision_histogram", {}), failure_codes=data.get("failure_codes", {}),
             outcome=str(data.get("outcome", "incomplete")), worst=data.get("worst"),
+            n_excluded_provider=int(data.get("n_excluded_provider", 0)),
+            n_excluded_harness=int(data.get("n_excluded_harness", 0)),
+            budget_compliance=data.get("budget_compliance"),
+            trace_metrics=data.get("trace_metrics"),
         )  # fmt: skip
 
 

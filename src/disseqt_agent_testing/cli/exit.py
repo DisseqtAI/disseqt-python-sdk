@@ -6,7 +6,8 @@ from typing import Any
 
 PytestToCli = {0: 0, 1: 1, 2: 3, 3: 4, 4: 3, 5: 5}
 Policy = Callable[[Any], int]
-PRIORITY = (130, 4, 3, 1, 2, 5, 0)  # the worse of the suite's code and pytest's wins
+REGRESSION_EXIT = 6  # a baseline regression; ranks after 1, before 2
+PRIORITY = (130, 4, 3, 1, 6, 2, 5, 0)  # the worse of the suite's code and pytest's wins
 _LOCK = threading.RLock()
 _POLICIES: dict[str, Policy] = {}
 

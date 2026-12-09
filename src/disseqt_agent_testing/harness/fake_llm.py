@@ -6,6 +6,7 @@ OpenAI ``Model``, ...) are phase 1b; they wrap the same script so one script wor
 """
 
 import inspect
+import math
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
@@ -22,6 +23,7 @@ from ..models._frozen import JSONObject, freeze_mapping
 from .errors import (
     E_LLM_SCRIPT,
     E_LLM_SCRIPT_ROLE,
+    BudgetStopError,
     HarnessConfigError,
     ScriptExhaustedError,
 )
@@ -36,12 +38,22 @@ class FakeReply:
     _: KW_ONLY
     usage: Usage | None = None
     extra: JSONObject = field(default_factory=FrozenDict)
+    # Scripted call latency in seconds, applied to the run's virtual clock. ``None``
+    # leaves the clock alone and is omitted from the encoding.
+    latency_s: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.message, Message) or self.message.role != "assistant":
             raise HarnessConfigError("FakeReply.message must be an assistant Message")
         if self.usage is not None and not isinstance(self.usage, Usage):
             raise HarnessConfigError("FakeReply.usage must be a Usage")
+        if self.latency_s is not None and not (
+            isinstance(self.latency_s, (int, float))
+            and not isinstance(self.latency_s, bool)
+            and math.isfinite(self.latency_s)
+            and self.latency_s >= 0
+        ):
+            raise HarnessConfigError("FakeReply.latency_s must be a finite number, 0 or more")
         object.__setattr__(self, "extra", freeze_mapping(self.extra, "FakeReply.extra"))
 
 
@@ -67,8 +79,15 @@ class FakeLLM:
     on_exhaust: Literal["raise", "repeat_last"] = "raise"
     name: str = "fake-llm"
     extra: JSONObject = field(default_factory=FrozenDict)
+    # The run's token budget (``Expect.max_tokens``), set by the runner. Opt-in.
+    max_tokens_budget: int | None = None
 
     def __post_init__(self) -> None:
+        budget = self.max_tokens_budget
+        if budget is not None and (
+            isinstance(budget, bool) or not isinstance(budget, int) or budget < 1
+        ):
+            raise HarnessConfigError("FakeLLM.max_tokens_budget must be an integer of 1 or more")
         script = tuple(self.script)
         if bool(script) == (self.handler is not None):
             raise HarnessConfigError(E_LLM_SCRIPT)
@@ -121,7 +140,19 @@ def _tool_names(tools: Any) -> tuple[str, ...]:
 
 
 class FakeLLMClient:
-    """Fresh per run. ``complete`` / ``acomplete`` return the next scripted assistant message."""
+    """Fresh per run. ``complete`` / ``acomplete`` return the next scripted assistant message.
+
+    Token budget. Before each call, when ``FakeLLM.max_tokens_budget`` is set and the projection is
+    known, the projection is the previous call's input tokens plus its output tokens (that output
+    becomes part of this call's input) plus this call's ``max_tokens``. It bounds this call's own
+    input plus output. If the tokens spent so far plus the projection exceed the budget, the call
+    is refused: a ``budget.exceeded`` violation is recorded, the run ends as ``aborted``, and
+    ``BudgetStopError`` is raised. The projection is unknown when the call has no ``max_tokens``,
+    when no earlier call has usage, when the previous call's input or output count is unknown, or
+    when the spent total is unknown; then no pre-call check is made and the call proceeds. The
+    run's max_tokens metric still judges the recorded totals, and an unknown total is skipped
+    there, never passed.
+    """
 
     def __init__(self, llm: FakeLLM, recorder: Recorder):
         self._llm = llm
@@ -132,6 +163,8 @@ class FakeLLMClient:
         self._requests: list[tuple[Message, ...]] = []
         self._last_request: tuple[Message, ...] = ()
         self._last_reply: Message | None = None
+        self._last_usage: Usage | None = None
+        self._spent_tokens: int | None = 0  # None once any call's token total is unknown
 
     @property
     def requests(self) -> tuple[tuple[Message, ...], ...]:
@@ -144,8 +177,35 @@ class FakeLLMClient:
         with self._lock:
             return (*self._last_request, self._last_reply) if self._last_reply else ()
 
+    def _projection(self, max_tokens: int | None) -> int | None:
+        """Previous call's input plus output tokens plus this call's ``max_tokens``; ``None`` when
+        any of those is unknown. Bounds this call's own input plus output."""
+        if max_tokens is None or self._last_usage is None:
+            return None
+        if self._last_usage.input_tokens is None or self._last_usage.output_tokens is None:
+            return None
+        return self._last_usage.input_tokens + self._last_usage.output_tokens + max_tokens
+
+    def _check_cap(self, max_tokens: int | None) -> None:
+        """Refuse the call about to be made when its projection breaks the token budget. Called
+        under the lock, before the step is recorded, so a refused call leaves no step."""
+        budget = self._llm.max_tokens_budget
+        if budget is None:
+            return
+        projection = self._projection(max_tokens)
+        if projection is None or self._spent_tokens is None:
+            return  # unknown projection: no pre-call check; the max_tokens metric still judges
+        if self._spent_tokens + projection > budget:
+            number = self._calls + 1
+            message = (
+                f"call #{number} refused: spent {self._spent_tokens} tokens plus projected "
+                f"{projection} tokens exceeds max_tokens {budget}"
+            )
+            self._rec.stop_for_budget(message)
+            raise BudgetStopError(self._rec.trace_id, message)
+
     def _open(
-        self, messages: Any, tools: Any
+        self, messages: Any, tools: Any, max_tokens: int | None = None
     ) -> tuple[tuple[Message, ...], tuple[str, ...], Any, int]:
         msgs = _messages(messages)
         names = _tool_names(tools)
@@ -153,6 +213,7 @@ class FakeLLMClient:
         # One critical section for the call number (which picks the scripted reply) and the step
         # number, so that among concurrent calls the earlier step always gets the earlier reply.
         with self._lock:
+            self._check_cap(max_tokens)
             pending = self._rec.start("model", self._llm.name, args, None)
             self._calls += 1
             self._requests.append(msgs)
@@ -172,13 +233,28 @@ class FakeLLMClient:
         )
 
     def _close(self, pending: Any, msgs: tuple[Message, ...], reply: FakeReply) -> Message:
+        usage = reply.usage
         with self._lock:
             self._last_request, self._last_reply = msgs, reply.message
-        self._rec.finish(pending, result=to_dict(reply.message), usage=reply.usage)
+            self._last_usage = usage
+            if usage is None or usage.input_tokens is None or usage.output_tokens is None:
+                self._spent_tokens = None
+            elif self._spent_tokens is not None:
+                self._spent_tokens += usage.input_tokens + usage.output_tokens
+        if reply.latency_s:
+            self._rec.advance(reply.latency_s)  # the scripted duration of this call
+        self._rec.finish(pending, result=to_dict(reply.message), usage=usage)
         return reply.message
 
-    def complete(self, messages: Any, tools: Any = None) -> Message:
-        msgs, names, pending, calls = self._open(messages, tools)
+    def _failed(self, pending: Any, exc: BaseException) -> None:
+        with self._lock:
+            self._spent_tokens = None  # a failed call may still have been billed
+        self._rec.finish(pending, error=f"{type(exc).__name__}: {exc}")
+
+    def complete(
+        self, messages: Any, tools: Any = None, *, max_tokens: int | None = None
+    ) -> Message:
+        msgs, names, pending, calls = self._open(messages, tools, max_tokens)
         try:
             if self._llm.handler is not None:
                 value = self._llm.handler(msgs, names)
@@ -190,12 +266,14 @@ class FakeLLMClient:
             else:
                 reply = self._scripted(msgs, calls)
         except BaseException as exc:
-            self._rec.finish(pending, error=f"{type(exc).__name__}: {exc}")
+            self._failed(pending, exc)
             raise
         return self._close(pending, msgs, reply)
 
-    async def acomplete(self, messages: Any, tools: Any = None) -> Message:
-        msgs, names, pending, calls = self._open(messages, tools)
+    async def acomplete(
+        self, messages: Any, tools: Any = None, *, max_tokens: int | None = None
+    ) -> Message:
+        msgs, names, pending, calls = self._open(messages, tools, max_tokens)
         try:
             if self._llm.handler is not None:
                 value = self._llm.handler(msgs, names)
@@ -205,6 +283,6 @@ class FakeLLMClient:
             else:
                 reply = self._scripted(msgs, calls)
         except BaseException as exc:
-            self._rec.finish(pending, error=f"{type(exc).__name__}: {exc}")
+            self._failed(pending, exc)
             raise
         return self._close(pending, msgs, reply)

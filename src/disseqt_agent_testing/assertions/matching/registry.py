@@ -59,7 +59,9 @@ class MatchContext:
     judge: Any = None
     use_judge: bool = False
     predicates: Mapping[str, Callable[..., Any]] = field(default_factory=dict)
-    judge_phase: bool = True  # False while scoring candidate pairs: Semantic waits for phase C
+    judge_phase: bool = (
+        True  # False while scoring candidate pairs: Semantic waits for the matched-pair judging pass
+    )
     judge_log: list[dict[str, Any]] | None = None
 
 

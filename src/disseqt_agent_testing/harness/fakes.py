@@ -12,6 +12,7 @@ import keyword
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,7 +35,7 @@ from .errors import (
     RunAbandonedError,
     UnexpectedFakeCall,
 )
-from .recorder import Recorder
+from .recorder import Recorder, agent_scope
 from .registry import kind_spec
 
 _UNSET: Any = object()
@@ -307,6 +308,13 @@ class FakeState:
             raise FakeToolError(response.error, fake=self.spec.name, call_id=pending.call_id)
         return thaw(response.returns)
 
+    def _scope(self) -> AbstractContextManager[None]:
+        """While a sub-agent's handler runs, its steps (model calls included) carry
+        the sub-agent's name. Other fakes leave the identity of their caller unchanged."""
+        if self.step_kind == "subagent":
+            return agent_scope(self.spec.name)
+        return nullcontext()
+
     def _invoke(self, raw: dict[str, Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         """Call the handler: schema-bound names when there is a schema, else the original call."""
         assert self.handler is not None
@@ -357,9 +365,10 @@ class FakeState:
                     self._sleep(rule.latency_s)
                 value = self._outcome(rule, pending)
             elif self.handler is not None:
-                value = self._invoke(raw, args, kwargs)
-                if inspect.isawaitable(value):
-                    value = _await_from_sync(value, self.spec.name)
+                with self._scope():
+                    value = self._invoke(raw, args, kwargs)
+                    if inspect.isawaitable(value):
+                        value = _await_from_sync(value, self.spec.name)
             elif self.spec.default is not None:
                 if self.spec.default.latency_s:
                     self._sleep(self.spec.default.latency_s)
@@ -380,9 +389,10 @@ class FakeState:
                     await self._asleep(rule.latency_s)
                 value = self._outcome(rule, pending)
             elif self.handler is not None:
-                value = self._invoke(raw, args, kwargs)
-                if inspect.isawaitable(value):
-                    value = await value
+                with self._scope():
+                    value = self._invoke(raw, args, kwargs)
+                    if inspect.isawaitable(value):
+                        value = await value
             elif self.spec.default is not None:
                 if self.spec.default.latency_s:
                     await self._asleep(self.spec.default.latency_s)

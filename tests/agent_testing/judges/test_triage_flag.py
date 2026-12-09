@@ -2,8 +2,8 @@
 
 Regression: the hook ignored the flag (it ran whenever ``enable_triage()`` had been called and
 ``use_judge`` was on) and ``triage=True`` alone did nothing unless the caller also knew to call
-``enable_triage()``. Plan 04 (A5): triage runs "only when outcome is failed and
-``EvalConfig.triage=True``"."""
+``enable_triage()``. Triage runs only when the outcome is failed and
+``EvalConfig.triage=True``."""
 
 from typing import Any
 

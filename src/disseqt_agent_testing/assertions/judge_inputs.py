@@ -1,4 +1,4 @@
-"""Build the frozen judge-input shapes (plan 04 section 10.2) from a run."""
+"""Build the frozen judge-input shapes from a run."""
 
 from typing import Any
 
