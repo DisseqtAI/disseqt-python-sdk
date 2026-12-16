@@ -1,4 +1,4 @@
-"""Rule ``when`` matching (plan 01 matchers applied to live call arguments)."""
+"""Rule ``when`` matching (matchers applied to live call arguments)."""
 
 from typing import Any
 

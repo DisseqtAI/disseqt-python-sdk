@@ -1,4 +1,4 @@
-"""Agents and doubles for the runner tests (plan 05 section 15)."""
+"""Agents and doubles for the runner tests."""
 
 import threading
 import time

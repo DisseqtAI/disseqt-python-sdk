@@ -164,6 +164,11 @@ class DisseqtImpl:
         self._cfg: Any = None
         self._judge: Any = None
         self._judge_done = False
+        # Every collected agent item, before -k deselection: an overhead baseline must still be
+        # runnable when the selection leaves it out, and must still validate.
+        self._agent_items: list[Any] = []
+        # Overhead baselines run once per session; the verdict for each overhead case uses them.
+        self._baseline_results: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ config and helpers
     def warn(self, text: str) -> None:
@@ -279,6 +284,16 @@ class DisseqtImpl:
         agent = [i for i in items if isinstance(i, AgentCaseItem)]
         if not agent:
             return
+        from ..runner.config import SuiteConfigError
+        from ..runner.overhead import validate_overhead_pairs
+
+        self._agent_items = list(agent)
+        try:
+            # The same check the runner makes: a missing or self-referential overhead baseline is
+            # a configuration error, raised before any case runs (exit 3).
+            validate_overhead_pairs([i.spec for i in agent])
+        except SuiteConfigError as exc:
+            pytest.exit(str(exc), returncode=2)
         flt = self._case_filter()
         if flt.active:
             gone = [i for i in agent if not flt.matches(i.spec.case.id, i.spec.case.tags)]
@@ -394,7 +409,33 @@ class DisseqtImpl:
                 spec, agent_factory=item._factory, config=cfg, judge=self.judge(item),
                 suite_deadline=deadline,
             )  # fmt: skip
+            if spec.case.overhead is not None:
+                result = self._overhead_verdict(item, result)
         self._finish(item, same_digest(cut_off_is_incomplete(result), item.spec))
+
+    def _overhead_verdict(self, item: AgentCaseItem, result: Any) -> Any:
+        """Apply the overhead gate with the baseline's own run, as ``run_suite`` does. Without this
+        an overhead case run alone has no baseline result and cannot be judged."""
+        from ..runner.overhead import apply_overheads
+
+        baseline = self._baseline_result(item.spec.case.overhead.baseline)
+        return apply_overheads([result, baseline], [item.spec])[0]
+
+    def _baseline_result(self, case_id: str) -> Any:
+        from ..runner.engine import run_case
+
+        cached = self._baseline_results.get(case_id)
+        if cached is not None:
+            return cached
+        base_item = next(i for i in self._agent_items if i.spec.case.id == case_id)
+        self.setup_item(base_item)  # validated at collection, so the baseline item exists
+        spec = self.run_spec(base_item.spec)
+        result = run_case(
+            spec, agent_factory=base_item._factory, config=self.suite_config(),
+            judge=self.judge(base_item), suite_deadline=self.suite_deadline(),
+        )  # fmt: skip
+        self._baseline_results[case_id] = result
+        return result
 
     def _finish(self, item: AgentCaseItem, result: Any) -> None:
         from ..runner.models import CUT_OFF_REASONS

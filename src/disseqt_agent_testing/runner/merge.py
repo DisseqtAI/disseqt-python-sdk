@@ -57,7 +57,13 @@ def merge_repeat_results(parts: Sequence[CaseResult]) -> CaseResult:
         return base
     reports = [r.report if r.status != "not_run" else None for r in records]
     rr = summarize_repeats(
-        reports, k=base.k, threshold=base.threshold, n_planned=base.n_planned, case_id=base.case_id
+        reports,
+        k=base.k,
+        threshold=base.threshold,
+        n_planned=base.n_planned,
+        case_id=base.case_id,
+        run_statuses=[r.run_status for r in records],
+        error_kinds=[r.error_kind for r in records],
     )
     reason: str = ""
     code: str | None = None

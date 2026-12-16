@@ -1,5 +1,5 @@
 """The judge limiter: a concurrency cap and an optional rate limit around the judge calls the
-runner makes. The judge client below it (plan 04) stays authoritative; pass
+runner makes. The judge client below it stays authoritative; pass
 ``judge_concurrency=0`` when it already limits."""
 
 import asyncio

@@ -1,7 +1,7 @@
 """Data models for agent testing: test cases, expectations, runs and verdicts.
 
 Everything here is plain, immutable, JSON-serializable data. Loading a case never imports or
-executes anything. See ``plans/01-test-case-model.md``.
+executes anything.
 """
 
 from ._constants import EFFECTS, FAKE_KINDS, Effect, FakeKind
@@ -50,13 +50,18 @@ from .test_case import (
     AnswerQualityExpect,
     ClarifyExpect,
     Decision,
+    ErrorAmpExpect,
     Expect,
     FakeResponse,
     FakeSpec,
     ForbiddenCall,
     GroundednessExpect,
+    HandoffContextExpect,
     LoopExpect,
+    MergeExpect,
+    OverheadSpec,
     PlanExpect,
+    RedundancyExpect,
     RefuseExpect,
     RouteExpect,
     ScopeExpect,
@@ -89,7 +94,12 @@ __all__ = [
     "FrozenDict",
     "GroundednessExpect",
     "JSONValue",
+    "ErrorAmpExpect",
+    "HandoffContextExpect",
     "LoopExpect",
+    "MergeExpect",
+    "OverheadSpec",
+    "RedundancyExpect",
     "Matcher",
     "Message",
     "ModelValidationError",

@@ -1,4 +1,4 @@
-"""Every functional (FR) and non-functional (NFR) requirement of plan 03 maps to real tests.
+"""Every functional (FR) and non-functional (NFR) requirement maps to real tests.
 
 ``MAP`` names tests by function name; ``test_every_mapped_test_exists`` fails when a test is
 renamed or deleted, so the map cannot rot silently.
@@ -190,7 +190,7 @@ def test_metric_versions_are_pinned_at_one() -> None:
     assert versions == {
         "answer": "1", "answer_quality": "1", "budgets": "1", "clarification": "1",
         "decision_match": "1", "forbidden_calls": "1", "groundedness": "1", "intent": "1",
-        "loops": "1", "order": "1", "plan": "2", "refusal": "1", "routing": "1", "scope": "1", "tool_args": "1", "tool_selection": "1",
+        "efficiency": "1", "error_amplification": "1", "handoff_context": "1", "loops": "1", "merge": "1", "redundancy": "1", "order": "1", "plan": "2", "recovery": "1", "refusal": "1", "routing": "1", "scope": "1", "tool_args": "1", "tool_selection": "1", "wasted_calls": "1",
     }  # fmt: skip
 
 

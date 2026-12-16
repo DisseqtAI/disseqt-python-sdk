@@ -1,5 +1,5 @@
 """``Ref`` resolution: an argument must equal a value taken from an earlier call, the user input
-or a fake. Two phases (see plan 03 section 8): provisional (every name-matching earlier call is a
+or a fake. Two phases: provisional (every name-matching earlier call is a
 candidate) and rebind (only the calls the assignment bound to the source expectation)."""
 
 import unicodedata

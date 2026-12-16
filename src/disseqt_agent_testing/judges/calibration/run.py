@@ -129,11 +129,21 @@ def calibrate_kind(
     order_consistency = (sum(1 for c in known if c) / len(known)) if known else None
     needs_order = spec.orders > 1 if needs_order_consistency is None else needs_order_consistency
     human_counts: dict[str, int] = dict(Counter(t for t, _ in human_test))
+    human_by_split: dict[str, dict[str, int]] = {}
+    for item, _, _ in rows:
+        if item.source == "human":
+            cell = human_by_split.setdefault(split_of(kind, item.id), {})
+            cell[item.label] = cell.get(item.label, 0) + 1
+    non_human_test = sum(
+        1 for i, _, _ in rows if i.source != "human" and split_of(kind, i.id) == "test"
+    )
     counts: dict[str, Any] = {
         "total": len(rows),
         "by_split": dict(Counter(split_of(kind, i.id) for i, _, _ in rows)),
         "by_source": dict(Counter(i.source for i, _, _ in rows)),
+        "human_by_split": human_by_split,
         "human_test": human_counts,
+        "non_human_test_excluded": non_human_test,
     }
     if spec.never_gates:
         failures = ["advisory kind: never gates"]
@@ -150,6 +160,11 @@ def calibrate_kind(
     warnings: list[str] = []
     if errors:
         warnings.append(f"{errors} judge call(s) failed and were counted as abstentions")
+    if non_human_test:
+        warnings.append(
+            f"{non_human_test} non-human item(s) in the test split were excluded from gating; "
+            "only source=human items decide"
+        )
     if report_root is not None:
         test_ids = [i.id for i, _, _ in rows if split_of(kind, i.id) == "test"]
         warnings += _ledger_warning(Path(report_root), kind, test_ids, identity_hash)

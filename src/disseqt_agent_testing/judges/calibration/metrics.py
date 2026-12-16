@@ -1,14 +1,15 @@
 """Agreement statistics between judge labels and golden labels, with seeded bootstrap CIs."""
 
 import math
-import random
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
+from ...statistics.bootstrap import BOOTSTRAP_RESAMPLES as BOOTSTRAP_RESAMPLES
+from ...statistics.bootstrap import BOOTSTRAP_SEED as BOOTSTRAP_SEED
+from ...statistics.bootstrap import bootstrap_ci as bootstrap_ci
+
 ABSTAIN = "unsure"
-BOOTSTRAP_RESAMPLES = 2000
-BOOTSTRAP_SEED = 0
 
 
 def _div(a: float, b: float) -> float | None:
@@ -54,29 +55,6 @@ def multiclass_stats(pairs: Sequence[tuple[str, str]]) -> dict[str, Any]:
     return {"per_class": per, "macro_f1": sum(f1s) / len(f1s) if f1s else None,
             "accuracy": _div(sum(1 for t, p in pairs if t == p), len(pairs)),
             "kappa": kappa(pairs)}  # fmt: skip
-
-
-def bootstrap_ci(
-    pairs: Sequence[tuple[str, str]],
-    stat: Callable[[Sequence[tuple[str, str]]], float | None],
-    *,
-    resamples: int = BOOTSTRAP_RESAMPLES,
-    seed: int = BOOTSTRAP_SEED,
-) -> tuple[float, float] | None:
-    """95% percentile interval; deterministic for a given input."""
-    if not pairs:
-        return None
-    rng = random.Random(seed)
-    n = len(pairs)
-    values = sorted(v for v in (stat([pairs[rng.randrange(n)] for _ in range(n)]) for _ in range(resamples))
-                    if v is not None)  # fmt: skip
-    if not values:
-        return None
-    lo, hi = (
-        values[int(0.025 * (len(values) - 1))],
-        values[int(math.ceil(0.975 * (len(values) - 1)))],
-    )
-    return (round(lo, 4), round(hi, 4))
 
 
 def split_abstentions(

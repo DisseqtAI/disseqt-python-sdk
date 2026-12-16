@@ -22,9 +22,11 @@ Registered codes (kept in sync with ``_seed`` by a test; ``<x>:*`` is a family):
     decision.mismatch            check_failure     decision differs from the expected one
     decision.turn_missing        check_failure     the expected turn did not happen
     forbidden.called             check_failure     a forbidden call happened
+    handoff_context.missing_fact check_failure     the receiver's first model input lacks a fact
     harness.not_finished         check_failure     agent run did not finish
     harness.violation            check_failure     harness violation
     intent.mismatch              check_failure     wrong intent
+    merge.missing_fact           check_failure     the final answer lacks a required fact
     intent.unresolved            check_failure     intent could not be determined
     judge_failed                 instrument_error  the judge failed
     judge_unavailable            unverifiable      needs a judge and none is configured
@@ -37,6 +39,7 @@ Registered codes (kept in sync with ``_seed`` by a test; ``<x>:*`` is a family):
     missing_required             check_failure     required argument {path} is missing
     not_applicable               benign_skip       nothing to check
     not_configured               benign_skip       not configured
+    overhead.ratio_exceeded      check_failure     the multi-agent run is slower than its baseline allows
     order.edge_same_batch        check_failure     ordered calls ran in the same batch
     order.edge_unverifiable      check_failure     an ordering could not be checked: a call is missing
     order.edge_violated          check_failure     a required ordering was violated
@@ -50,12 +53,14 @@ Registered codes (kept in sync with ``_seed`` by a test; ``<x>:*`` is a family):
     groundedness.no_output       check_failure     the agent produced no answer to check
     groundedness.unsupported     check_failure     the answer has claims no source supports
     groundedness.contradicted    check_failure     the answer contradicts its sources
+    error_amplification.exceeded check_failure     too many calls after the root error also errored
     predicate_error              instrument_error  a predicate raised or returned a bad value
     ref_unresolvable             instrument_error  a Ref could not be resolved
     refuse.no_alternative        check_failure     the refusal offers no alternative
     refuse.not_refused           check_failure     the agent did not refuse
     refuse.phrase_missing        check_failure     the refusal does not mention the expected phrase
     refuse.unexpected_alternative check_failure     the refusal offers an alternative
+    redundancy.exceeded          check_failure     too many calls repeat an earlier call
     route.invalid_target         check_failure     route to a target that was not offered
     route.mismatch               check_failure     wrong route
     route.unexpected             check_failure     unexpected route
@@ -199,6 +204,11 @@ def _seed() -> None:
         ("groundedness.no_output", f, "the agent produced no answer to check"),
         ("groundedness.unsupported", f, "the answer has claims no source supports"),
         ("groundedness.contradicted", f, "the answer contradicts its sources"),
+        ("redundancy.exceeded", f, "too many calls repeat an earlier call"),
+        ("error_amplification.exceeded", f, "too many calls after the root error also errored"),
+        ("handoff_context.missing_fact", f, "the receiver's first model input lacks a fact"),
+        ("merge.missing_fact", f, "the final answer lacks a required fact"),
+        ("overhead.ratio_exceeded", f, "the multi-agent run is slower than its baseline allows"),
         # skip reasons
         ("not_applicable", b, "nothing to check"),
         ("not_configured", b, "not configured"),

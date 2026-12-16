@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -22,8 +22,10 @@ from typing import Any
 from ..assertions import ExpectConfigError, evaluate
 from ..assertions.judge import Judge
 from ..assertions.report import DecisionReport, RepeatReport
+from ..assertions.routing import route_events
 from ..harness import FakeLLM, HarnessConfigError, Orchestrator, build_test_orchestrator
 from ..models import AgentTestCase, ErrorInfo, Message, from_dict
+from .classify import classify_error
 from .config import SuiteConfig, SuiteConfigError
 from .errors import DisseqtWarning, format_code
 from .events import CaseFinished, CaseStarted, RepeatFinished, SuiteFinished
@@ -46,8 +48,9 @@ from .models import (
     not_run_reason_of,
     suite_digest_of,
 )
+from .overhead import apply_overheads, validate_overhead_pairs
 from .seeds import _CURRENT_REPEAT, RepeatContext, derive_seed
-from .stats import decide, pass_hat_k
+from .stats import decide, gate_latency, latency_block, pass_hat_k, suite_pass_hat_k_ci
 from .summarize import failure_codes_of, summarize_repeats
 from .xfail import settle_xfail
 
@@ -74,6 +77,8 @@ class UnitOutcome:
     report: DecisionReport | None = None
     setup_error: ErrorInfo | None = None
     zombie: bool = False
+    error_kind: str | None = None
+    handoffs: int | None = None  # multi-agent cases with overhead only
 
 
 def not_run(index: int, reason: str) -> UnitOutcome:
@@ -92,6 +97,9 @@ class SuiteState:
 
     def __init__(self, config: SuiteConfig, on_event: EventCallback | None):
         self.config = config
+        # Each case is gated against its own Expect.max_latency_s, never another case's. Set by
+        # arm_latency for both the sync and the async suite runners.
+        self.case_latency_limits: dict[str, float] = {}
         self.lock = threading.RLock()
         self.cancelled = False
         self.fail_fast_hit = False
@@ -176,7 +184,7 @@ class Plan:
             script = tuple(
                 x if isinstance(x, str) else from_dict(Message, x) for x in self.spec.run.llm
             )
-            llm = FakeLLM(script=script)
+            llm = FakeLLM(script=script, max_tokens_budget=self.case.expect.max_tokens)
         options: dict[str, Any] = {"timeout_s": self.timeout_s}
         if llm is not None:
             options["llm"] = llm
@@ -373,6 +381,7 @@ def outcome_of(r: int, result: Any, report: DecisionReport, config: SuiteConfig)
         judge_error=any(c.get("status") == "error" for c in calls), report=report,
         setup_error=result.error if result.status == "setup_failed" else None,
         zombie=any("worker thread still running" in w for w in result.warnings),
+        error_kind=None if result.error is None else classify_error(result.error.type, result.error.message),
     )  # fmt: skip
 
 
@@ -401,7 +410,10 @@ def run_unit(plan: Plan, r: int, suite: SuiteState) -> UnitOutcome:
             result, plan.case.expect, case_id=plan.case.id, judge=plan.judge, config=plan.eval_config,
             fakes=orch.fakes,
         )  # fmt: skip
-        return outcome_of(r, result, report, plan.config)
+        outcome = outcome_of(r, result, report, plan.config)
+        if plan.case.overhead is not None:  # handoffs of this multi-agent run
+            outcome.handoffs = len(route_events(result.run, plan.eval_config))
+        return outcome
     except (HarnessConfigError, ExpectConfigError) as exc:
         classify_failure(plan, exc)
         return not_run(r, "cancelled")
@@ -487,7 +499,10 @@ def finalize(plan: Plan, suite: SuiteState) -> CaseResult:
             )  # fmt: skip
         else:
             reports = [o.report if o.status != "not_run" else None for o in outs]
-            rr = summarize_repeats(reports, k=k, threshold=t, n_planned=n, case_id=spec.case.id)
+            rr = summarize_repeats(
+                reports, k=k, threshold=t, n_planned=n, case_id=spec.case.id,
+                run_statuses=[o.run_status for o in outs], error_kinds=[o.error_kind for o in outs],
+            )  # fmt: skip
             status = rr.outcome
             only = suite.config.only_repeat
             if only is not None and status == "incomplete" and outs[only].status == "passed":
@@ -549,8 +564,72 @@ def _record(plan: Plan, o: UnitOutcome, worst: int | None, keep: str) -> RepeatR
         decision=o.decision, failure_codes=o.codes, trace_id=o.trace_id, duration_ms=o.duration_ms,
         judge_calls=o.judge_calls, judge_tokens=o.judge_tokens, judge_cost_usd=o.judge_cost,
         judge_cost_unknown=o.judge_unknown, judge_error=o.judge_error,
-        report=o.report if keep_report else None,
+        report=o.report if keep_report else None, error_kind=o.error_kind, handoffs=o.handoffs,
     )  # fmt: skip
+
+
+def arm_latency(suite: "SuiteState", specs: Sequence[CaseSpec]) -> None:
+    """Record each case's own latency limit (``Expect.max_latency_s``) on the suite state."""
+    suite.case_latency_limits = {
+        s.case.id: float(s.case.expect.max_latency_s)
+        for s in specs
+        if s.case.expect.max_latency_s is not None
+    }
+
+
+def _suite_latency(cases: list[CaseResult], suite: "SuiteState") -> dict[str, Any] | None:
+    """Finished runs' durations (seconds) across the suite, for the report. The gate is per case:
+    each case with a limit is gated on its own repeats. Suite status is ``fail`` when any gated
+    case fails, ``pass`` when at least one gated case passes and none fail, else ``not_gated``."""
+    durations = [
+        r.duration_ms / 1000.0
+        for c in cases
+        for r in c.repeats
+        if r.run_status == "finished" and r.duration_ms is not None
+    ]
+    if not durations:
+        return None
+    block = latency_block(durations, None)
+    statuses: list[str] = []
+    for c in cases:
+        limit = suite.case_latency_limits.get(c.case_id)
+        if limit is None:
+            continue
+        case_durations = [
+            r.duration_ms / 1000.0
+            for r in c.repeats
+            if r.run_status == "finished" and r.duration_ms is not None
+        ]
+        statuses.append(gate_latency(case_durations, limit).status)
+    if "fail" in statuses:
+        status = "fail"
+    elif "pass" in statuses:
+        status = "pass"
+    else:
+        status = "not_gated"
+    if block is not None:
+        block["status"] = status
+        block["gated_cases"] = sum(1 for s in statuses if s != "not_gated")
+    return block
+
+
+def _suite_ci(with_rr: list[CaseResult]) -> dict[str, Any] | None:
+    """The pass^k interval at the most common case ``k``, over the cases with that
+    ``k`` only (a case's own pass^k at its own k is not mixed with another k). ``None`` if no
+    such task has ``d >= k``."""
+    from collections import Counter
+
+    ks = Counter(c.k for c in with_rr if c.repeat_report is not None)
+    if not ks:
+        return None
+    k = max(ks, key=lambda v: (ks[v], v))
+    per_task = [
+        (c.repeat_report.n_passed, c.repeat_report.n_passed + c.repeat_report.n_failed)
+        for c in with_rr
+        if c.repeat_report is not None and c.k == k
+    ]
+    ci = suite_pass_hat_k_ci(per_task, k)
+    return None if ci is None else {"k": k, **ci}
 
 
 def build_result(
@@ -586,11 +665,14 @@ def build_result(
         ]  # fmt: skip
         if vals:
             curve.append((k, sum(vals) / len(vals)))
+    latency = _suite_latency(results, suite)
     aggregate = Aggregate(
         sum(p1) / len(p1) if p1 else None, sum(hk) / len(hk) if hk else None,
         tuple(sorted(c.case_id for c in with_rr if c.repeat_report and 0 < c.repeat_report.n_passed < c.repeat_report.n_passed + c.repeat_report.n_failed)),
         tuple(sorted(c.case_id for c in with_rr if c.repeat_report and c.repeat_report.n_passed == 0 and c.repeat_report.n_failed > 0)),
         tuple(curve),
+        pass_hat_k_ci=_suite_ci(with_rr),
+        latency=latency,
     )  # fmt: skip
     reps = [r for c in cases for r in c.repeats]
     usage = JudgeUsage(
@@ -615,7 +697,10 @@ def build_result(
         duration_ms=(time.monotonic() - t0) * 1000.0, seed=config.seed, config=config, environment=env,
         totals=totals, aggregate=aggregate, judge_usage=usage, collection_errors=errors,
         interrupted=suite.interrupted,
-        exit_code=compute_exit_code(cases, errors, interrupted=suite.interrupted, incomplete_policy=config.incomplete_policy),
+        exit_code=compute_exit_code(
+            cases, errors, interrupted=suite.interrupted, incomplete_policy=config.incomplete_policy,
+            latency_status=(latency or {}).get("status"),
+        ),
     )  # fmt: skip
 
 
@@ -651,6 +736,7 @@ def run_suite(
     judge: Judge | None = None, limiter: Limiter | None = None, filter: Any = None,
     on_event: EventCallback | None = None, orchestrator: Orchestrator | None = None,
     suite_deadline: float | None = None,
+    _check_overhead: bool = True,
 ) -> SuiteResult:  # fmt: skip
     """Run every case's repeats and return a deterministic ``SuiteResult``.
 
@@ -659,8 +745,11 @@ def run_suite(
     agent. Everything else becomes a record.
     """
     specs, errors = to_specs(cases, filter)
+    if _check_overhead:
+        validate_overhead_pairs(specs)  # a missing baseline is a config error (exit 3)
     t0 = time.monotonic()
     suite = SuiteState(config, on_event)
+    arm_latency(suite, specs)
     if suite_deadline is not None:
         suite.deadline = suite_deadline
     wrapped = make_judge(judge, config, limiter)
@@ -723,6 +812,8 @@ def run_suite(
     if pool is not None:
         pool.shutdown()
     _abandon_all(plans, suite, results)
+    if _check_overhead:  # a single case has no baseline here; its caller applies the verdict
+        results = apply_overheads(results, specs)
     result = build_result(
         results, tuple(_with_collection(errors)), config, suite, t0, _zombies(plans)
     )
@@ -790,11 +881,14 @@ def run_case(
     config: SuiteConfig = SuiteConfig(), judge: Judge | None = None, limiter: Limiter | None = None,
     on_event: EventCallback | None = None, suite_deadline: float | None = None,
 ) -> CaseResult:  # fmt: skip
-    """One case, same engine as ``run_suite`` (so the verdict is identical either way)."""
+    """One case, same engine as ``run_suite``. An overhead case run alone has no baseline result
+    here, so it comes back without its overhead verdict: apply ``apply_overheads`` with the
+    baseline's result to judge it (the pytest plugin does). ``run_suite`` judges it in a suite."""
     spec = case if isinstance(case, CaseSpec) else CaseSpec(case)
     result = run_suite(
         [spec], agent_factory=agent_factory, orchestrator=orchestrator, config=config, judge=judge,
         limiter=limiter, on_event=on_event, suite_deadline=suite_deadline,
+        _check_overhead=False,
     )  # fmt: skip
     return result.cases[0]
 

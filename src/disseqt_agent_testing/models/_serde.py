@@ -120,9 +120,12 @@ def _encode_dataclass(obj: Any) -> dict[str, Any]:
     if version is not None:
         out["schema_version"] = version
     tagged_only = _matcher_or_str_fields(cls)
+    omit_none: tuple[str, ...] = getattr(cls, "SERDE_OMIT_NONE", ())
     for f in dataclasses.fields(obj):
         value = getattr(obj, f.name)
         if omit and f.name not in always and _is_default(f, value):
+            continue
+        if value is None and f.name in omit_none:
             continue
         out[f.name] = _encode(value, shorthand=f.name not in tagged_only)
     return out

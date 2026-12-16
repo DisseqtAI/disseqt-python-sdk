@@ -321,3 +321,36 @@ def test_an_output_file_is_written_even_when_no_agent_case_ran(pt: Any) -> None:
     r.assert_outcomes(passed=1)
     data = _result(pt)
     assert data["cases"] == [] and data["exit_code"] == 5
+
+
+def test_an_overhead_case_is_judged_against_its_baseline_in_pytest_mode(pt: Any) -> None:
+    # The overhead case used to run alone, so it had no baseline result to compare with and
+    # errored. It is now judged by the verdict of its own baseline run (a generous limit, since
+    # the agents run on real time here).
+    write(
+        pt,
+        "o.agent.yaml",
+        casefile(
+            case("sas", "make_good_agent"),
+            case(
+                "mas", "make_good_agent", extra='    overhead: {baseline: "sas", max_ratio: 1000.0}'
+            ),
+        ),
+    )
+    r = pt("--disseqt-output", "o.json")
+    r.assert_outcomes(passed=2)
+    data = json.loads((pt.pytester.path / "o.json").read_text())
+    by = {c["case_id"]: c for c in data["cases"]}
+    assert by["mas"]["status"] == "passed" and "overhead" in by["mas"]["extra"]
+
+
+def test_a_missing_overhead_baseline_is_a_collection_config_error(pt: Any) -> None:
+    write(
+        pt,
+        "o.agent.yaml",
+        casefile(
+            case("mas", "make_good_agent", extra='    overhead: {baseline: "nope", max_ratio: 1.0}')
+        ),
+    )
+    r = pt()
+    assert r.ret == 2 and "DSQ-O02" in both(r)

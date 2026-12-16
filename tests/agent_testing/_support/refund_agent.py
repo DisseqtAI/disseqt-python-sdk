@@ -1,4 +1,4 @@
-"""Acceptance agents (plan 02 section 16): the HLD 7.1 refund flow on sync, async and FakeLLM."""
+"""Acceptance agents: the refund flow on sync, async and FakeLLM."""
 
 import asyncio
 import re

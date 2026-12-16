@@ -1,4 +1,4 @@
-"""Judge interfaces (implemented in plan 04). Only the contract lives here."""
+"""Judge interfaces. Only the contract lives here; the implementations live in ``judges/``."""
 
 from collections.abc import Mapping
 from dataclasses import KW_ONLY, dataclass, field

@@ -1,4 +1,4 @@
-"""v1.0 templates of the phase-4b kinds. Output schemas carry structured evidence; the final
+"""v1.0 templates of the quality kinds. Output schemas carry structured evidence; the final
 label of answer_quality / groundedness / plan_quality is derived in code, never self-reported."""
 
 from . import PREAMBLE, JudgeTemplate, register_template

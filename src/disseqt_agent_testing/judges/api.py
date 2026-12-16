@@ -928,7 +928,7 @@ def make_judge(
 
 
 def judge_from_env() -> JudgeEngine | None:
-    """An engine from ``DISSEQT_JUDGE_MODEL``, or ``None`` (so plan 03 reports ``judge_unavailable``)."""
+    """An engine from ``DISSEQT_JUDGE_MODEL``, or ``None`` (so the report carries ``judge_unavailable``)."""
     value = os.environ.get("DISSEQT_JUDGE_MODEL", "").strip()
     return make_judge(value) if value else None
 

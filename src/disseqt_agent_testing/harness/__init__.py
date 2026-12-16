@@ -1,9 +1,7 @@
 """The test harness: run an agent offline with fake tools and a scripted fake LLM.
 
-    orch = build_test_orchestrator(make_agent, {"get_order": spy({"id": "A1"})})
-    result = orch.run("refund order A1")      # always a RunResult; never raises for agent failures
-
-See ``plans/02-build-test-orchestrator.md``.
+orch = build_test_orchestrator(make_agent, {"get_order": spy({"id": "A1"})})
+result = orch.run("refund order A1")      # always a RunResult; never raises for agent failures
 """
 
 from .adapters.base import ADAPTER_API_VERSION, Adapter, BaseAdapter

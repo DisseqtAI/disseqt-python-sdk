@@ -236,7 +236,7 @@ def test_t56_setup_mistakes_are_config_errors() -> None:
             (FakeSpec("a", default=FakeResponse(returns=1)),),
             handlers={"a": lambda: 1},
         )
-    with pytest.raises(ModelValidationError):  # plan-01 error, raised before the harness
+    with pytest.raises(ModelValidationError):  # raised before the harness
         FakeResponse(when={"x": Ref("steps[0].result")}, returns=1)
 
 

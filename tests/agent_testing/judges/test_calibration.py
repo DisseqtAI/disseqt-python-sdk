@@ -47,7 +47,7 @@ def item(n: int, good: bool, *, source: str = "human") -> GoldenItem:
     )  # fmt: skip
 
 
-def golden_set(n: int = 400) -> list[GoldenItem]:
+def golden_set(n: int = 1600) -> list[GoldenItem]:
     return [item(i, i % 2 == 0) for i in range(n)]
 
 
@@ -169,7 +169,7 @@ def test_a_good_judge_on_enough_human_items_may_gate(tmp_path: Path) -> None:
                         report_root=tmp_path)  # fmt: skip
     r = reports[0]
     assert r.gating_allowed and r.failures == () and r.stats["tpr"] == 1.0 and r.abstain_rate == 0.0
-    assert r.counts["human_test"]["pass"] >= 30 and r.ci["tpr"] is not None
+    assert r.counts["human_test"]["pass"] >= 150 and r.ci["tpr"] is not None
     path = write_report(r, tmp_path / "cal")
     assert path == tmp_path / "cal" / KIND / f"{r.identity_hash}.json"
     assert [x.identity_hash for x in load_reports(tmp_path / "cal")] == [r.identity_hash]
@@ -312,7 +312,7 @@ def test_each_binary_threshold_alone_fails_the_gate() -> None:
     from disseqt_agent_testing.judges.calibration.report import gate_failures
 
     good: dict[str, Any] = {"tpr": 0.9, "tnr": 0.9, "kappa": 0.7}
-    counts = {"pass": 40, "fail": 40}
+    counts = {"pass": 150, "fail": 150}
 
     def run(stats: dict[str, Any] | None = None, **kw: Any) -> list[str]:
         args: dict[str, Any] = {"abstain_rate": 0.1, "human_counts": counts, "positive": "pass"}
@@ -326,11 +326,11 @@ def test_each_binary_threshold_alone_fails_the_gate() -> None:
     assert run({"kappa": None}) and run({"tpr": None})  # a missing statistic fails closed
     assert run(abstain_rate=0.16) == ["abstain rate 0.16 is above 0.15"]
     assert run(abstain_rate=None)
-    assert run(human_counts={"pass": 29, "fail": 40}) == [
-        "only 29 human positive test items (need 30)"
+    assert run(human_counts={"pass": 149, "fail": 150}) == [
+        "only 149 human positive test items (need 150)"
     ]
-    assert run(human_counts={"pass": 40, "fail": 29}) == [
-        "only 29 human negative test items (need 30)"
+    assert run(human_counts={"pass": 150, "fail": 149}) == [
+        "only 149 human negative test items (need 150)"
     ]
     assert run(needs_order_consistency=True, order_consistency=0.89)
     assert run(needs_order_consistency=True, order_consistency=0.9) == []
@@ -420,9 +420,34 @@ def _lookup(tmp_path: Path, *reports: dict[str, Any] | str | None) -> Any:
     return lookup_calibration(spec, "idhash", JudgeConfig(calibration_dirs=tuple(dirs)))
 
 
+_REAL_REPORT: dict[str, Any] | None = None
+
+
+def real_report_dict() -> dict[str, Any]:
+    """A report the calibration run itself wrote and that clears every threshold. The lookup
+    re-checks the stored statistics, so a gating fixture must start from a real one, not a flag."""
+    global _REAL_REPORT
+    if _REAL_REPORT is None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            reports = calibrate(KIND, golden_set(), lambda n: engine_for(fake(), n), samples=(1,),
+                                report_root=root)  # fmt: skip
+            _REAL_REPORT = json.loads(write_report(reports[0], Path(root) / "out").read_text())
+    assert _REAL_REPORT is not None and _REAL_REPORT["gating_allowed"] is True
+    return dict(_REAL_REPORT)
+
+
 def _report(**changes: Any) -> dict[str, Any]:
-    base = {"kind": KIND, "identity_hash": "idhash", "gating_allowed": True, "failures": []}
+    base = {**real_report_dict(), "identity_hash": "idhash"}
     return {**base, **changes}
+
+
+def test_stored_flags_alone_do_not_license_gating(tmp_path: Path) -> None:
+    # gating_allowed is still True in the file, but the statistics no longer clear the threshold
+    # (a report written under an older rule, or edited by hand): the lookup re-checks and refuses.
+    stats = {**real_report_dict()["stats"], "tpr": 0.1}
+    assert _lookup(tmp_path / "a", _report(stats=stats)).gating == "advisory"
 
 
 def test_the_first_calibration_report_found_decides(tmp_path: Path) -> None:
@@ -485,3 +510,29 @@ def test_cache_prune_and_verify_leave_files_the_store_did_not_write(
     out = capsys.readouterr().out
     assert "1 entries pruned" in out and "package.json" not in out
     assert not entry.exists() and all(s.exists() for s in strangers)
+
+
+def test_non_human_items_in_the_test_split_never_gate_and_are_reported() -> None:
+    items = golden_set()
+    test_ids = {i.id for i in items if split_of(KIND, i.id) == "test"}
+    mixed = [
+        (
+            GoldenItem(i.id, i.kind, i.inputs, i.label, source="silver_code")
+            if i.id in test_ids and i.label == "pass"
+            else i
+        )
+        for i in items
+    ]
+    r = calibrate_kind(engine_for(fake()), KIND, mixed)
+    excluded = r.counts["non_human_test_excluded"]
+    assert excluded > 0 and excluded == sum(1 for i in mixed if i.source != "human")
+    assert any("excluded from gating" in w for w in r.warnings)
+    assert r.counts["human_test"].get("pass", 0) == 0  # every test pass item was non-human
+
+
+def test_human_label_counts_are_reported_per_split() -> None:
+    r = calibrate_kind(engine_for(fake()), KIND, golden_set())
+    by_split = r.counts["human_by_split"]
+    assert set(by_split) == {"dev", "validation", "test"}
+    assert sum(sum(v.values()) for v in by_split.values()) == r.counts["total"]
+    assert by_split["test"] == r.counts["human_test"]

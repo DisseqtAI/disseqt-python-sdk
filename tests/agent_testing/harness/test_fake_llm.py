@@ -147,7 +147,14 @@ def test_t74_usage_flows_to_the_model_step() -> None:
     ).run("q")
     first, second = r.run.steps
     assert first.usage == usage and second.usage is None
-    assert r.run.usage.input_tokens == 10 and r.run.usage.output_tokens == 5
+    # The second call has no usage, so the run's totals are unknown, never a partial sum.
+    assert r.run.usage.input_tokens is None and r.run.usage.output_tokens is None
+    only_known = build_test_orchestrator(
+        lambda llm: (lambda t: llm.complete([Message("user", t)])),
+        (),
+        llm=FakeLLM(script=(FakeReply(Message("assistant", "ok"), usage=usage),)),
+    ).run("q")
+    assert only_known.run.usage.input_tokens == 10 and only_known.run.usage.output_tokens == 5
 
 
 def test_handler_receives_messages_and_tool_names_and_may_return_str() -> None:

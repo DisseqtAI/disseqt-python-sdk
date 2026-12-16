@@ -63,7 +63,7 @@ def test_st06_pass_at_k_and_pass_at_1() -> None:
 @pytest.mark.parametrize(
     ("args", "want"),
     [
-        ((5, 0, 0, 5, 1.0), "passed"),  # ST-07 all pass
+        ((5, 0, 0, 5, 1.0), "passed"),  # all pass
         ((4, 1, 0, 5, 1.0), "failed"),  # one fail
         ((4, 0, 1, 5, 1.0), "undecided"),  # one incomplete
         ((3, 1, 1, 5, 1.0), "failed"),
@@ -275,3 +275,49 @@ def test_repeat_report_serializes() -> None:
         worst="2",
     )
     assert RepeatReport.from_dict(rr.to_dict()).to_dict() == rr.to_dict()
+
+
+# ---- Pass-rate statistics ----------------------------------------------------------------
+
+
+def test_item_a_known_good_vectors() -> None:
+    assert pass_at_k(p=2, d=5, k=1) == pytest.approx(0.4)
+    assert pass_hat_k(p=4, d=5, k=2) == pytest.approx(0.6)
+    assert pass_at_1(0, 0) is None
+
+
+def test_item_a_undefined_cases_are_none_not_one() -> None:
+    assert pass_at_k(p=5, d=1, k=2) is None  # d < k
+    assert pass_hat_k(p=5, d=1, k=2) is None  # d < k, never a free 1.0
+    assert wilson_95(0, 0) is None
+
+
+def test_item_a_pass_hat_k_never_exceeds_pass_at_k_on_a_grid() -> None:
+    for d in range(1, 9):
+        for p in range(0, d + 1):
+            for k in range(1, d + 1):
+                hat = pass_hat_k(p, d, k)
+                at = pass_at_k(p, d, k)
+                assert hat is not None and at is not None
+                assert hat <= at + 1e-12, (p, d, k)
+
+
+def test_item_a_wilson_bounds_hit_zero_and_one_and_stay_inside_unit_interval() -> None:
+    for n in (1, 2, 5, 10, 57, 200):
+        lo, _ = wilson_95(0, n)  # type: ignore[misc]
+        assert lo == pytest.approx(0.0, abs=1e-12)  # float rounding, see the upper bound
+        _, hi = wilson_95(n, n)  # type: ignore[misc]
+        # Float rounding leaves 0.9999999999999999 at p = n (see the finding in the report).
+        assert hi == pytest.approx(1.0, abs=1e-12)
+        for p in range(0, n + 1):
+            interval = wilson_95(p, n)
+            assert interval is not None
+            lo, hi = interval
+            assert 0.0 <= lo <= hi <= 1.0
+
+
+def test_item_a_known_bad_naive_estimator_is_not_what_the_code_returns() -> None:
+    naive = 1 - (1 - 2 / 5) ** 2  # 0.64, the wrong with-replacement shortcut
+    assert naive == pytest.approx(0.64)
+    assert pass_at_k(p=2, d=5, k=2) == pytest.approx(0.7)
+    assert pass_at_k(p=2, d=5, k=2) != pytest.approx(naive)

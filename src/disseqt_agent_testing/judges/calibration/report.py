@@ -12,7 +12,7 @@ SCHEMA_VERSION = "1"
 CALIBRATION_FAMILIES: dict[str, dict[str, float]] = {
     "binary": {
         "min_tpr": 0.85, "min_tnr": 0.85, "min_kappa": 0.60, "max_abstain": 0.15,
-        "min_human_per_class": 30, "min_order_consistency": 0.90,
+        "min_human_per_class": 150, "min_order_consistency": 0.90,
     },
     "multiclass": {
         "min_macro_f1": 0.80, "min_class_recall": 0.70, "min_support_for_recall": 15,

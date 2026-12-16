@@ -1,4 +1,4 @@
-"""Block outbound network access for every agent-testing test (plan 02, T46).
+"""Block outbound network access for every agent-testing test.
 
 The harness is offline by design, so a test that reaches for the network is a bug. Unix sockets
 and ``socketpair`` stay allowed (``asyncio`` uses them internally).

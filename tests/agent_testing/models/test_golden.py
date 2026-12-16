@@ -1,7 +1,7 @@
 """Frozen golden files: saved data must keep loading, and keep its content when re-saved.
 
 When a field is added later, do NOT edit these files; add a new ``*_plus_*.json`` fixture for the
-new field (plans/01, section 3a.4). They are the guard that adding a parameter never breaks files
+new field. They are the guard that adding a parameter never breaks files
 that already exist. Because every field is written explicitly, a newer version re-serializes an
 old file with *extra* default fields; the guard is therefore "everything in the old file is still
 there, unchanged and in the same order", not byte equality. (Message examples omit defaults, so
