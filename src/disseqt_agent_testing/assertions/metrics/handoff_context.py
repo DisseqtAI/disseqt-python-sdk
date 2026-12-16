@@ -20,15 +20,25 @@ from .base import BaseMetric, EvalContext, MetricResult
 from .registry import register_metric
 
 
-def _input_text(step: Step) -> str:
-    """The text of every message in one recorded model request, joined by newlines."""
+def _input_text(step: Step) -> str | None:
+    """The text of every message in one recorded model request, joined by newlines. ``None`` when
+    the request's messages were not recorded (a provider adapter that does not capture them)."""
     messages = step.args.get("messages")
     if not isinstance(messages, (list, tuple)):
-        return ""
-    parts = [
-        m["content"] for m in messages
-        if isinstance(m, Mapping) and isinstance(m.get("content"), str)
-    ]  # fmt: skip
+        return None
+    parts: list[str] = []
+    for message in messages:
+        if not isinstance(message, Mapping):
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, (list, tuple)):
+            # Anthropic-style content blocks: only the text blocks carry the facts.
+            parts.extend(
+                b["text"] for b in content
+                if isinstance(b, Mapping) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            )  # fmt: skip
     return "\n".join(parts)
 
 
@@ -60,6 +70,12 @@ class HandoffContext(BaseMetric):
                 f"no model call was recorded for sub-agent {spec.receiver!r}",
             )
         text = _input_text(first)
+        if text is None:
+            return self.skip(
+                ctx,
+                "data_unavailable",
+                f"the model input of {spec.receiver!r} was not recorded, so its facts cannot be checked",
+            )
         missing = [fact for fact in spec.required_facts if fact not in text]
         present = len(spec.required_facts) - len(missing)
         passed = not missing

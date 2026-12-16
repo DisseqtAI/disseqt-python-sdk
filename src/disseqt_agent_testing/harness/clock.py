@@ -21,3 +21,10 @@ class VirtualClock:
             raise ValueError("a virtual clock only moves forward")
         with self._lock:
             self._ns += round(seconds * 1e9)
+
+    def advance_to(self, ns: int) -> None:
+        """Move forward to ``ns`` if it is later than now; never backward. Concurrent calls that
+        end at different times all share the same clock, so the clock ends at the latest end."""
+        with self._lock:
+            if ns > self._ns:
+                self._ns = int(ns)

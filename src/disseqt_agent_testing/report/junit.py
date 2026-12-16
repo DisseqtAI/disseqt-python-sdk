@@ -10,13 +10,23 @@ in the agent, so it is reported as skipped with its reason code.
 from __future__ import annotations
 
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 from ..runner.models import CaseResult, SuiteResult
+from ._atomic import write_text_atomic
 
 NO_FILE = "(no file)"
+
+# XML 1.0 forbids these; ElementTree writes them unescaped, so the file is not well-formed and CI
+# parsers drop the failure. Replace each with U+FFFD in every attribute and text value.
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml_safe(text: str) -> str:
+    return _XML_ILLEGAL.sub("\ufffd", text)
 
 
 def _seconds(ms: float | None) -> str:
@@ -96,12 +106,14 @@ def build_junit(result: SuiteResult) -> ET.Element:
 
 def junit_xml(result: SuiteResult) -> str:
     root = build_junit(result)
+    for element in root.iter():
+        element.attrib = {k: _xml_safe(v) for k, v in element.attrib.items()}
+        if element.text is not None:
+            element.text = _xml_safe(element.text)
     ET.indent(root, space="  ")
     body = ET.tostring(root, encoding="unicode")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + body + "\n"
 
 
 def write_junit(result: SuiteResult, path: str | Path) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(junit_xml(result), encoding="utf-8")
+    write_text_atomic(path, junit_xml(result))

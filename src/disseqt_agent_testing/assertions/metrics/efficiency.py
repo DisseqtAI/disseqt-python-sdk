@@ -53,6 +53,10 @@ class Efficiency(BaseMetric):
 
     def evaluate(self, ctx: EvalContext) -> MetricResult:
         reference = ctx.expect.reference_steps or 0
+        if not ctx.run.model_steps_captured:
+            # Without the model calls the step count is only the tool steps: it would look
+            # efficient for an agent that did far more work.
+            return self.skip(ctx, "data_unavailable", "model calls not captured")
         actual = len(ctx.run.steps)
         if actual == 0:
             return self.skip(ctx, "data_unavailable", "the run recorded no steps")

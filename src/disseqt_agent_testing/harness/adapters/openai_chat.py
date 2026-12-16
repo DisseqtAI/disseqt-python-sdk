@@ -66,7 +66,7 @@ class OpenAIChatAdapter:
         """One logical call. Returns the SDK response, or the list of stream chunks when
         ``stream=True``. One step is recorded; its ``extra`` holds one record per HTTP attempt."""
         stream = bool(kwargs.get("stream"))
-        args = {"model": self._model, "stream": stream}
+        args = {"model": self._model, "stream": stream, "messages": kwargs.get("messages", [])}
         pending = self._rec.start("model", self._model, args, None)
         try:
             value, records = run_attempts(
@@ -81,29 +81,35 @@ class OpenAIChatAdapter:
                 extra=attempts_extra(failed.attempts, PROVIDER),
             )
             raise failed.last from failed
-        result: Any = value
-        usage_raw: Any = get(value, "usage")
-        if stream:
-            result = list(value)
-            usage_raw = None
-            for chunk in result:  # usage arrives on a chunk only when the server sends it
-                if get(chunk, "usage") is not None:
-                    usage_raw = get(chunk, "usage")
-            ttft_reason = TTFT_REASON_UNVERIFIED
-        else:
-            ttft_reason = TTFT_REASON_NOT_STREAMING
-        extra = attempts_extra(records, PROVIDER)
-        extra["ttft_ms"] = None  # never an estimate
-        extra["ttft_reason"] = ttft_reason
-        counts: TokenCounts | None = openai_usage(usage_raw)
-        if counts is not None:
-            extra["reasoning_tokens"] = counts.reasoning
-        self._rec.finish(
-            pending,
-            result=_result_json(result, stream),
-            usage=usage_from_counts(counts),
-            extra=extra,
-        )
+        try:
+            # Reading the stream and the usage can fail after the call succeeded. The step must
+            # still close with that error, not stay open and be reported as abandoned.
+            result: Any = value
+            usage_raw: Any = get(value, "usage")
+            if stream:
+                result = list(value)
+                usage_raw = None
+                for chunk in result:  # usage arrives on a chunk only when the server sends it
+                    if get(chunk, "usage") is not None:
+                        usage_raw = get(chunk, "usage")
+                ttft_reason = TTFT_REASON_UNVERIFIED
+            else:
+                ttft_reason = TTFT_REASON_NOT_STREAMING
+            extra = attempts_extra(records, PROVIDER)
+            extra["ttft_ms"] = None  # never an estimate
+            extra["ttft_reason"] = ttft_reason
+            counts: TokenCounts | None = openai_usage(usage_raw)
+            if counts is not None:
+                extra["reasoning_tokens"] = counts.reasoning
+            body = _result_json(result, stream)
+        except Exception as exc:
+            self._rec.finish(
+                pending,
+                error=f"{type(exc).__name__}: {exc}",
+                extra=attempts_extra(records, PROVIDER),
+            )
+            raise
+        self._rec.finish(pending, result=body, usage=usage_from_counts(counts), extra=extra)
         return result
 
 

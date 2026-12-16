@@ -420,9 +420,34 @@ def _lookup(tmp_path: Path, *reports: dict[str, Any] | str | None) -> Any:
     return lookup_calibration(spec, "idhash", JudgeConfig(calibration_dirs=tuple(dirs)))
 
 
+_REAL_REPORT: dict[str, Any] | None = None
+
+
+def real_report_dict() -> dict[str, Any]:
+    """A report the calibration run itself wrote and that clears every threshold. The lookup
+    re-checks the stored statistics, so a gating fixture must start from a real one, not a flag."""
+    global _REAL_REPORT
+    if _REAL_REPORT is None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as root:
+            reports = calibrate(KIND, golden_set(), lambda n: engine_for(fake(), n), samples=(1,),
+                                report_root=root)  # fmt: skip
+            _REAL_REPORT = json.loads(write_report(reports[0], Path(root) / "out").read_text())
+    assert _REAL_REPORT is not None and _REAL_REPORT["gating_allowed"] is True
+    return dict(_REAL_REPORT)
+
+
 def _report(**changes: Any) -> dict[str, Any]:
-    base = {"kind": KIND, "identity_hash": "idhash", "gating_allowed": True, "failures": []}
+    base = {**real_report_dict(), "identity_hash": "idhash"}
     return {**base, **changes}
+
+
+def test_stored_flags_alone_do_not_license_gating(tmp_path: Path) -> None:
+    # gating_allowed is still True in the file, but the statistics no longer clear the threshold
+    # (a report written under an older rule, or edited by hand): the lookup re-checks and refuses.
+    stats = {**real_report_dict()["stats"], "tpr": 0.1}
+    assert _lookup(tmp_path / "a", _report(stats=stats)).gating == "advisory"
 
 
 def test_the_first_calibration_report_found_decides(tmp_path: Path) -> None:

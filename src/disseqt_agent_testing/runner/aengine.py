@@ -25,6 +25,7 @@ from .engine import (
     _finish_if_done,
     _with_collection,
     _zombies,
+    arm_latency,
     build_result,
     classify_failure,
     make_judge,
@@ -96,6 +97,7 @@ async def arun_suite(
     validate_overhead_pairs(specs)  # a missing baseline is a config error (exit 3)
     t0 = time.monotonic()
     suite = SuiteState(config, on_event)
+    arm_latency(suite, specs)
     if suite_deadline is not None:
         suite.deadline = suite_deadline
     wrapped = make_judge(judge, config, limiter)

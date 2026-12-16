@@ -449,10 +449,9 @@ def test_a_calibration_report_for_the_exact_identity_lets_a_judge_gate(tmp_path:
         ident = probe.identity("clarification_relevance")
     cal = tmp_path / "cal" / "clarification_relevance"
     cal.mkdir(parents=True)
-    report = {
-        "kind": "clarification_relevance", "identity_hash": ident.hash, "gating_allowed": True,
-        "failures": [],
-    }  # fmt: skip
+    from .test_calibration import real_report_dict
+
+    report = {**real_report_dict(), "kind": "clarification_relevance", "identity_hash": ident.hash}
     (cal / f"{ident.hash}.json").write_text(json.dumps(report))
     with engine(lambda r: clar("fail"), calibration_dirs=(str(tmp_path / "cal"),)) as (eng, _):
         rep = judged(ASKED, CLARIFY, eng)

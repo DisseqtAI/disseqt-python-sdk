@@ -12,8 +12,9 @@ from disseqt_agent_testing.runner.summarize import summarize_repeats
 from .helpers import run_of, step
 
 
-def steps_run(n: int, name: str = "lookup") -> Any:
-    return run_of(*(step(i + 1, name, {"i": i}) for i in range(n)))
+def steps_run(n: int, name: str = "lookup", *, captured: bool = True) -> Any:
+    # ``captured``: the model calls were recorded, so the step count is the whole run's work.
+    return run_of(*(step(i + 1, name, {"i": i}) for i in range(n)), captured=captured)
 
 
 def ref(n: int) -> Expect:
@@ -37,6 +38,13 @@ def window(n: int) -> Expect:
 def test_e01_the_run_matches_the_reference() -> None:
     got = only(evaluate(steps_run(5), ref(5)), "efficiency")
     assert got.status == "ok" and got.value == 1.0
+
+
+def test_e06_uncaptured_model_steps_are_data_unavailable_not_efficient() -> None:
+    # Without the model calls the step count is only the tool steps; the ratio would look
+    # efficient for an agent that did far more work, so it is not measured.
+    got = only(evaluate(steps_run(2, captured=False), ref(5)), "efficiency")
+    assert got.status == "skipped" and got.reason_code == "data_unavailable"
 
 
 def test_e02_one_extra_step_gives_point_eight_and_reports_the_raw_values() -> None:

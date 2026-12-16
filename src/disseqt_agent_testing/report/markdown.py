@@ -9,11 +9,19 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..runner.models import CaseResult, SuiteResult
+from ._atomic import write_text_atomic
 from .baseline import Comparison
+
+# Agent-supplied text is untrusted: it can break a table row, a code span, or ping people / render
+# HTML in a PR comment. Escape the characters that give it markup meaning.
+_ESCAPES = {
+    "\\": "\\\\", "|": "\\|", "`": "'", "<": "&lt;", ">": "&gt;", "@": "&#64;",
+    "[": "\\[", "]": "\\]", "\r": " ", "\n": " ",
+}  # fmt: skip
 
 
 def _cell(text: object) -> str:
-    return str(text).replace("|", "\\|").replace("\n", " ").strip()
+    return "".join(_ESCAPES.get(ch, ch) for ch in str(text)).strip()
 
 
 def _pass_k(case: CaseResult) -> str:
@@ -70,8 +78,11 @@ def build_markdown(result: SuiteResult, comparison: Comparison | None = None) ->
             lines.append(f"- `{_cell(case.case_id)}`: {_cell(detail)}")
     if comparison is not None:
         lines += ["", "## Baseline", ""]
-        if comparison.regression:
+        if comparison.regressions:
             lines.append(f"**Regressions: {len(comparison.regressions)}**")
+        elif comparison.regression:
+            # Only a missing case under --strict-baseline fails the gate.
+            lines.append(f"**Missing from this run (strict): {len(comparison.missing)}**")
         else:
             lines.append("No regressions against the baseline.")
         for label, changes in (
@@ -92,6 +103,4 @@ def build_markdown(result: SuiteResult, comparison: Comparison | None = None) ->
 def write_markdown(
     result: SuiteResult, path: str | Path, comparison: Comparison | None = None
 ) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(build_markdown(result, comparison), encoding="utf-8")
+    write_text_atomic(path, build_markdown(result, comparison))

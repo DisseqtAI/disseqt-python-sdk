@@ -9,6 +9,7 @@ Both modes produce the same ``SuiteResult`` and exit code.
 import argparse
 import contextlib
 import importlib.metadata
+import math
 import os
 import shutil
 import sys
@@ -17,7 +18,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NoReturn
 
-from .exit import exit_code_for
+from .exit import PRIORITY, exit_code_for
 
 USAGE_EXIT = 3  # argparse's own 2 would collide with "incomplete"
 
@@ -98,7 +99,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _worse(a: int, b: int) -> int:
+    """The worse of two exit codes by the shared priority (earlier in PRIORITY is worse)."""
+    if a not in PRIORITY:
+        return a
+    if b not in PRIORITY:
+        return b
+    return min(a, b, key=PRIORITY.index)
+
+
 def _check_report_flags(parser: argparse.ArgumentParser, ns: argparse.Namespace) -> None:
+    drop = ns.baseline_drop
+    if drop is not None and (not math.isfinite(drop) or not 0 < drop <= 1):
+        from ..runner.errors import coded
+
+        parser.error(coded("DSQ-U04", value=drop))
     if ns.update_baseline and not ns.baseline:
         parser.error("--update-baseline needs --baseline PATH")
     if ns.accept_regressions and not ns.update_baseline:
@@ -111,7 +126,11 @@ def _check_report_flags(parser: argparse.ArgumentParser, ns: argparse.Namespace)
 
 def _report_outputs(ns: argparse.Namespace, result: Any, code: int) -> int:
     """Write JUnit, Markdown and baseline outputs for one finished run and apply the baseline
-    gate. Shared by both modes, so they produce the same files and the same exit code."""
+    gate. Shared by both modes, so they produce the same files and the same exit code.
+
+    A baseline that cannot be read does not hide the run: the reports are still written and the
+    run's code is merged with the usage code. ``--update-baseline`` replaces an unreadable
+    baseline, so it is the way out of that state."""
     from ..report import (
         BaselineError,
         compare,
@@ -124,17 +143,23 @@ def _report_outputs(ns: argparse.Namespace, result: Any, code: int) -> int:
     from ..report.baseline import DEFAULT_DROP
 
     comparison = None
+    usage_problem = False
+    baseline = None
     base = Path(ns.baseline).absolute() if ns.baseline else None
     if base is not None and not (ns.update_baseline and not base.exists()):
         try:
             baseline = read_baseline(base)
         except BaselineError as exc:
-            print(f"disseqt: {exc}", file=sys.stderr)
-            return USAGE_EXIT
-        drop = DEFAULT_DROP if ns.baseline_drop is None else ns.baseline_drop
-        comparison = compare(
-            result, baseline, drop_threshold=drop, strict_missing=bool(ns.strict_baseline)
-        )
+            if not ns.update_baseline:
+                print(f"disseqt: {exc}", file=sys.stderr)
+                usage_problem = True
+            else:
+                print(f"disseqt: replacing the unreadable baseline ({exc})", file=sys.stderr)
+        if baseline is not None:
+            drop = DEFAULT_DROP if ns.baseline_drop is None else ns.baseline_drop
+            comparison = compare(
+                result, baseline, drop_threshold=drop, strict_missing=bool(ns.strict_baseline)
+            )
     gate = comparison
     if ns.update_baseline and base is not None:
         fails_gate = code != 0 or (comparison is not None and comparison.regression)
@@ -145,9 +170,14 @@ def _report_outputs(ns: argparse.Namespace, result: Any, code: int) -> int:
                 file=sys.stderr,
             )
         else:
-            write_baseline(result, base, suite_name=base.stem)
-            print(f"disseqt: wrote baseline {base}")
-            gate = None  # an accepted run becomes the new reference and passes the gate
+            try:
+                write_baseline(result, base, suite_name=base.stem)
+            except BaselineError as exc:
+                print(f"disseqt: {exc}", file=sys.stderr)
+                usage_problem = True
+            else:
+                print(f"disseqt: wrote baseline {base}")
+                gate = None  # an accepted run becomes the new reference and passes the gate
     try:
         if ns.junit:
             write_junit(result, Path(ns.junit).absolute())
@@ -157,8 +187,19 @@ def _report_outputs(ns: argparse.Namespace, result: Any, code: int) -> int:
             print(f"disseqt: wrote {ns.markdown}")
     except OSError as exc:
         print(f"disseqt: cannot write report: {exc.strerror or exc}", file=sys.stderr)
-        return USAGE_EXIT
-    return gate_code(code, gate)
+        usage_problem = True
+    final = gate_code(code, gate)
+    return _worse(final, USAGE_EXIT) if usage_problem else final
+
+
+def _clear_stale_reports(ns: argparse.Namespace) -> None:
+    """A run that produced no result must not leave an earlier run's reports looking current."""
+    for target in (ns.junit, ns.markdown):
+        if target:
+            with contextlib.suppress(OSError):
+                Path(target).absolute().unlink()
+    if ns.update_baseline and ns.baseline:
+        print("disseqt: baseline not updated: this run produced no result", file=sys.stderr)
 
 
 def _plugin_autoloaded() -> bool:
@@ -308,6 +349,7 @@ def run_pytest_mode(ns: argparse.Namespace) -> int:
             result, pytest_code=code, interrupted=probe.interrupted, plain_failed=probe.plain_failed
         )
         if result is None:
+            _clear_stale_reports(ns)
             return final
         return _report_outputs(ns, result, final)
     finally:

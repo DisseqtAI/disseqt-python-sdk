@@ -38,23 +38,25 @@ def redundancy(steps: Sequence[Step], scope: str) -> Redundancy:
     """Duplicate calls in one scope over all calls in that scope.
 
     A call is a duplicate when its (name, arguments) signature occurs more than once among the
-    calls in the scope, so every member of a repeated group counts, not only the later ones. A
-    retry is exempt: a call that repeats the signature of the call immediately before it, when
-    that call errored. Exempt retries are left out of the occurrence counts, so they neither
-    count as duplicates nor make the call they repeat count as one.
+    counted calls in the scope. A call is exempt, and left out of the counts, when it is a retry:
+    the latest earlier call with the same signature errored, however many other calls came in
+    between (a parallel batch can interleave them). A call that errored is exempt too: a failed
+    call produced nothing, so it is not a redundant repeat of the call that later succeeded.
     """
     if scope not in SCOPES:
         raise ValueError(f"scope must be one of {list(SCOPES)}")
     calls = _calls(steps, _SCOPE_KIND[scope])
     keys = [(step.name, args_hash(step.args)) for step in calls]
-    retry = [False] * len(calls)
-    for i in range(1, len(calls)):
-        retry[i] = keys[i] == keys[i - 1] and calls[i - 1].error is not None
-    occurrences = Counter(key for key, is_retry in zip(keys, retry, strict=True) if not is_retry)
+    exempt = [calls[i].error is not None for i in range(len(calls))]
+    last_by_key: dict[tuple[str, str], int] = {}
+    for i, key in enumerate(keys):
+        earlier = last_by_key.get(key)
+        if earlier is not None and calls[earlier].error is not None:
+            exempt[i] = True  # a retry of a call that errored
+        last_by_key[key] = i
+    occurrences = Counter(key for key, skip in zip(keys, exempt, strict=True) if not skip)
     duplicates = sum(
-        1
-        for key, is_retry in zip(keys, retry, strict=True)
-        if not is_retry and occurrences[key] > 1
+        1 for key, skip in zip(keys, exempt, strict=True) if not skip and occurrences[key] > 1
     )
     total = len(calls)
     return Redundancy(scope, total, duplicates, None if total == 0 else duplicates / total)

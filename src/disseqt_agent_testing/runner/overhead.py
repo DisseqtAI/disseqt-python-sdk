@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from .config import SuiteConfigError
+from .errors import coded
 from .models import CaseResult, CaseSpec, RepeatRecord
 
 OVERHEAD_KEY = "overhead"
@@ -38,16 +39,12 @@ def validate_overhead_pairs(specs: Sequence[CaseSpec]) -> None:
             continue
         baseline = spec_overhead.baseline
         if baseline == spec.case.id:
-            raise SuiteConfigError(f"case {spec.case.id!r}: overhead baseline is the case itself")
+            raise SuiteConfigError(coded("DSQ-O01", id=spec.case.id))
         other = by_id.get(baseline)
         if other is None:
-            raise SuiteConfigError(
-                f"case {spec.case.id!r}: overhead baseline {baseline!r} is not in the suite"
-            )
+            raise SuiteConfigError(coded("DSQ-O02", id=spec.case.id, baseline=baseline))
         if other.case.overhead is not None:
-            raise SuiteConfigError(
-                f"case {spec.case.id!r}: overhead baseline {baseline!r} declares its own overhead"
-            )
+            raise SuiteConfigError(coded("DSQ-O03", id=spec.case.id, baseline=baseline))
 
 
 def overhead_ratio(t_mas: float, t_sas: float) -> float:

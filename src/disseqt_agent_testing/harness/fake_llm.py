@@ -165,6 +165,8 @@ class FakeLLMClient:
         self._last_reply: Message | None = None
         self._last_usage: Usage | None = None
         self._spent_tokens: int | None = 0  # None once any call's token total is unknown
+        self._reserved = 0  # max_tokens of calls opened and not yet closed
+        self._reserved_by_call: dict[int, int] = {}
 
     @property
     def requests(self) -> tuple[tuple[Message, ...], ...]:
@@ -186,7 +188,7 @@ class FakeLLMClient:
             return None
         return self._last_usage.input_tokens + self._last_usage.output_tokens + max_tokens
 
-    def _check_cap(self, max_tokens: int | None) -> None:
+    def _check_cap(self, max_tokens: int | None, msgs: tuple[Message, ...]) -> None:
         """Refuse the call about to be made when its projection breaks the token budget. Called
         under the lock, before the step is recorded, so a refused call leaves no step."""
         budget = self._llm.max_tokens_budget
@@ -195,6 +197,7 @@ class FakeLLMClient:
         projection = self._projection(max_tokens)
         if projection is None or self._spent_tokens is None:
             return  # unknown projection: no pre-call check; the max_tokens metric still judges
+        projection += self._new_input_estimate(msgs) + self._reserved
         if self._spent_tokens + projection > budget:
             number = self._calls + 1
             message = (
@@ -203,6 +206,17 @@ class FakeLLMClient:
             )
             self._rec.stop_for_budget(message)
             raise BudgetStopError(self._rec.trace_id, message)
+
+    def _new_input_estimate(self, msgs: tuple[Message, ...]) -> int:
+        """A rough token count of the messages added since the last exchange (about four
+        characters per token), so a large tool result is counted before the call that reads it."""
+        added = msgs[len(self._last_request) + 1 :] if self._last_reply is not None else msgs
+        chars = sum(len(m.content) for m in added)
+        return -(-chars // 4)
+
+    def _release(self, pending: Any) -> None:
+        with self._lock:
+            self._reserved -= self._reserved_by_call.pop(pending.seq, 0)
 
     def _open(
         self, messages: Any, tools: Any, max_tokens: int | None = None
@@ -213,10 +227,13 @@ class FakeLLMClient:
         # One critical section for the call number (which picks the scripted reply) and the step
         # number, so that among concurrent calls the earlier step always gets the earlier reply.
         with self._lock:
-            self._check_cap(max_tokens)
+            self._check_cap(max_tokens, msgs)
             pending = self._rec.start("model", self._llm.name, args, None)
             self._calls += 1
             self._requests.append(msgs)
+            if max_tokens is not None:
+                self._reserved += max_tokens
+                self._reserved_by_call[pending.seq] = max_tokens
             return msgs, names, pending, self._calls
 
     def _scripted(self, msgs: tuple[Message, ...], calls: int) -> FakeReply:
@@ -241,14 +258,21 @@ class FakeLLMClient:
                 self._spent_tokens = None
             elif self._spent_tokens is not None:
                 self._spent_tokens += usage.input_tokens + usage.output_tokens
-        if reply.latency_s:
-            self._rec.advance(reply.latency_s)  # the scripted duration of this call
-        self._rec.finish(pending, result=to_dict(reply.message), usage=usage)
+            self._reserved -= self._reserved_by_call.pop(pending.seq, 0)
+        # The call's own duration is its scripted latency, whatever other calls ran alongside it.
+        # The shared clock only moves to this call's end, so parallel calls do not add up.
+        duration_ms = None if not reply.latency_s else reply.latency_s * 1000.0
+        if duration_ms is not None:
+            self._rec.advance_to_ms(pending.ts + duration_ms)
+        self._rec.finish(
+            pending, result=to_dict(reply.message), usage=usage, duration_ms=duration_ms
+        )
         return reply.message
 
     def _failed(self, pending: Any, exc: BaseException) -> None:
         with self._lock:
             self._spent_tokens = None  # a failed call may still have been billed
+            self._reserved -= self._reserved_by_call.pop(pending.seq, 0)
         self._rec.finish(pending, error=f"{type(exc).__name__}: {exc}")
 
     def complete(

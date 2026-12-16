@@ -157,6 +157,13 @@ class Budgets(BaseMetric):
         worst = max(s.duration_ms or 0.0 for s in model)
         if "fail" in gates:
             return self._bound(ctx, "max_call_latency_s", worst / 1000.0, limit_ms / 1000.0)
+        if "not_gated" in gates:
+            # A measured call under the limit does not clear a case whose other calls were never
+            # timed: that is incomplete data, never a pass.
+            return self._comp(
+                ctx, "max_call_latency_s", status="skipped", reason_code="data_unavailable",
+                reason=f"duration missing for {gates.count('not_gated')} of {len(gates)} model calls",
+            )  # fmt: skip
         return self._comp(
             ctx, "max_call_latency_s", status="ok", value=1.0, passed=True,
             details={"used": worst / 1000.0, "limit": limit_ms / 1000.0},

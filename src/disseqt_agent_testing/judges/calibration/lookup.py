@@ -9,6 +9,7 @@ from typing import Any
 
 from ..config import JudgeConfig
 from ..kinds.base import JudgeKindSpec
+from .report import CALIBRATION_FAMILIES, gate_failures
 
 BUILTIN_DIR = Path(__file__).with_name("builtin")
 
@@ -40,13 +41,40 @@ def _read(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else {}
 
 
-def _licenses(report: dict[str, Any], kind: str, identity_hash: str) -> bool:
-    return (
+def _licenses(report: dict[str, Any], spec: JudgeKindSpec, identity_hash: str) -> bool:
+    """True only when the report still clears the thresholds. The stored flags are not trusted
+    alone: the thresholds are re-checked against the stored statistics and counts, and a report
+    written under other thresholds (an older rule) is refused."""
+    if not (
         report.get("gating_allowed") is True
-        and report.get("kind") == kind
+        and report.get("kind") == spec.name
         and report.get("identity_hash") == identity_hash
         and report.get("failures") == []
-    )
+    ):
+        return False
+    family = report.get("family")
+    if (
+        family not in CALIBRATION_FAMILIES
+        or report.get("thresholds") != CALIBRATION_FAMILIES[family]
+    ):
+        return False
+    counts = report.get("counts")
+    human_test = counts.get("human_test") if isinstance(counts, dict) else None
+    if not isinstance(human_test, dict):
+        return False
+    try:
+        recomputed = gate_failures(
+            family,
+            report.get("stats") or {},
+            abstain_rate=report.get("abstain_rate"),
+            human_counts={str(k): int(v) for k, v in human_test.items()},
+            positive=report.get("positive"),
+            order_consistency=report.get("order_consistency"),
+            needs_order_consistency=spec.orders > 1,
+        )
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False  # malformed stored data fails closed
+    return recomputed == []
 
 
 def lookup_calibration(
@@ -64,7 +92,7 @@ def lookup_calibration(
         report = _read(root / spec.name / f"{identity_hash}.json")
         if report is None:
             continue
-        if _licenses(report, spec.name, identity_hash):
+        if _licenses(report, spec, identity_hash):
             return CalibrationStatus("gate", "calibrated", source, identity_hash)
         return CalibrationStatus("advisory", "failing", source, identity_hash)
     return CalibrationStatus("advisory", "none")

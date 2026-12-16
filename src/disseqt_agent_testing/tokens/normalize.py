@@ -32,6 +32,9 @@ class TokenCounts:
     cache_write_5m: int | None = None
     cache_write_1h: int | None = None
     reasoning: int | None = None
+    # Inconsistent figures the vendor sent (a split that does not add up, reasoning above the
+    # output it is billed inside). The affected fields are then unknown, and the reason is kept.
+    warnings: tuple[str, ...] = ()
 
 
 def _field(raw: Any, name: str) -> Any:
@@ -60,10 +63,17 @@ def anthropic_usage(raw: Any) -> TokenCounts | None:
     breakdown = _field(raw, "cache_creation")
     w5 = _int(_field(breakdown, "ephemeral_5m_input_tokens"))
     w1h = _int(_field(breakdown, "ephemeral_1h_input_tokens"))
+    warnings: list[str] = []
     if creation == 0:  # no writes at all: the split is known exactly
         w5 = w1h = 0
     elif creation is None and w5 is not None and w1h is not None:
         creation = w5 + w1h
+    elif creation is not None and w5 is not None and w1h is not None and w5 + w1h != creation:
+        warnings.append(
+            f"cache write split ({w5} + {w1h}) does not add up to cache_creation_input_tokens "
+            f"({creation}); the split is unknown"
+        )
+        w5 = w1h = None
     parts = (uncached, cache_read, creation)
     total = None if any(part is None for part in parts) else sum(part or 0 for part in parts)
     thinking = _int(_field(_field(raw, "output_tokens_details"), "thinking_tokens"))
@@ -74,6 +84,7 @@ def anthropic_usage(raw: Any) -> TokenCounts | None:
         cache_write_5m=w5,
         cache_write_1h=w1h,
         reasoning=thinking,
+        warnings=tuple(warnings),
     )
 
 
@@ -86,6 +97,18 @@ def openai_usage(raw: Any) -> TokenCounts | None:
     cached = _int(_field(_field(raw, "prompt_tokens_details"), "cached_tokens"))
     reasoning = _int(_field(_field(raw, "completion_tokens_details"), "reasoning_tokens"))
     total = prompt
+    warnings: list[str] = []
     if prompt is not None and cached is not None and cached > prompt:
         total = None  # inconsistent counts: the total is unknown, not guessed
-    return TokenCounts(input=total, output=completion, cache_read=cached, reasoning=reasoning)
+        warnings.append(
+            f"cached_tokens ({cached}) is above prompt_tokens ({prompt}); input is unknown"
+        )
+    if reasoning is not None and completion is not None and reasoning > completion:
+        reasoning = None  # billed inside the output count: a larger figure is not believable
+        warnings.append(
+            f"reasoning_tokens is above completion_tokens ({completion}); reasoning is unknown"
+        )
+    return TokenCounts(
+        input=total, output=completion, cache_read=cached, reasoning=reasoning,
+        warnings=tuple(warnings),
+    )  # fmt: skip

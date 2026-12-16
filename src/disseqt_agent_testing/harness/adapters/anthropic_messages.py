@@ -111,9 +111,12 @@ class AnthropicMessagesAdapter:
         """One logical call. Returns the SDK message, or for ``stream=True`` the list of events.
         The step's ``extra`` holds one record per HTTP attempt and the streaming TTFT."""
         stream = bool(kwargs.get("stream"))
-        pending = self._rec.start(
-            "model", self._model, {"model": self._model, "stream": stream}, None
-        )
+        args = {
+            "model": self._model,
+            "stream": stream,
+            "messages": kwargs.get("messages", []),
+        }
+        pending = self._rec.start("model", self._model, args, None)
         sent: list[float] = []
 
         def attempt(_n: int) -> Any:
@@ -130,19 +133,29 @@ class AnthropicMessagesAdapter:
             )
             raise failed.last from failed
         extra = attempts_extra(records, PROVIDER)
-        if stream:
-            events, ttft_ms, usage_dict = self._consume(value, sent[-1])
-            extra["ttft_ms"] = ttft_ms  # None when no text delta arrived
-            extra["ttft_reason"] = "measured" if ttft_ms is not None else "no_text_delta"
-            counts = anthropic_usage(usage_dict) if usage_dict else None
-            result: Any = {"events": len(events)}
-            returned: Any = events
-        else:
-            extra["ttft_ms"] = None  # non-streaming: never an estimate
-            extra["ttft_reason"] = TTFT_REASON_NOT_STREAMING
-            counts = anthropic_usage(get(value, "usage"))
-            result = _message_json(value)
-            returned = value
+        try:
+            # Consuming the stream can fail after the call succeeded; the step closes with that
+            # error rather than staying open.
+            if stream:
+                events, ttft_ms, usage_dict = self._consume(value, sent[-1])
+                extra["ttft_ms"] = ttft_ms  # None when no text delta arrived
+                extra["ttft_reason"] = "measured" if ttft_ms is not None else "no_text_delta"
+                counts = anthropic_usage(usage_dict) if usage_dict else None
+                result: Any = {"events": len(events)}
+                returned: Any = events
+            else:
+                extra["ttft_ms"] = None  # non-streaming: never an estimate
+                extra["ttft_reason"] = TTFT_REASON_NOT_STREAMING
+                counts = anthropic_usage(get(value, "usage"))
+                result = _message_json(value)
+                returned = value
+        except Exception as exc:
+            self._rec.finish(
+                pending,
+                error=f"{type(exc).__name__}: {exc}",
+                extra=attempts_extra(records, PROVIDER),
+            )
+            raise
         if counts is not None and counts.reasoning is not None:
             extra["reasoning_tokens"] = counts.reasoning
         self._rec.finish(pending, result=result, usage=usage_from_counts(counts), extra=extra)

@@ -205,9 +205,12 @@ class Recorder:
         error: str | None = None,
         usage: Usage | None = None,
         extra: "Mapping[str, Any] | None" = None,
+        duration_ms: float | None = None,
     ) -> None:
         """Close a step. A late finish after the run ended is dropped. ``extra`` is JSON data for
-        the step's ``extra`` field, which holds per-attempt records of a provider call."""
+        the step's ``extra`` field, which holds per-attempt records of a provider call.
+        ``duration_ms``, when given, is the step's own duration (a scripted call latency); otherwise
+        it is the run clock's elapsed time since the step opened."""
         captured: JSONValue = None
         lossy = False
         if result is not _NONE:
@@ -220,7 +223,8 @@ class Recorder:
         with self._lock:
             if self._closed is not None or pending.seq not in self._open:
                 return
-            pending.duration_ms = max(0.0, self.now_ms() - pending.ts)
+            elapsed = self.now_ms() - pending.ts if duration_ms is None else duration_ms
+            pending.duration_ms = max(0.0, elapsed)
             pending.result = captured
             pending.lossy = pending.lossy or lossy
             pending.error = error
@@ -252,6 +256,13 @@ class Recorder:
         step = getattr(self._clock, "advance", None)
         if callable(step):
             step(seconds)
+
+    def advance_to_ms(self, ms: float) -> None:
+        """Move the injected clock to ``ms`` after the run started (a ``VirtualClock`` only, and
+        never backward). Used when a call ends at a known time."""
+        step = getattr(self._clock, "advance_to", None)
+        if callable(step):
+            step(self._t0 + round(ms * 1e6))
 
     def stop_for_budget(self, message: str) -> None:
         """End the run as ``aborted`` because a model call would exceed the token budget.

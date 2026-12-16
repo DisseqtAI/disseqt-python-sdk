@@ -369,11 +369,11 @@ def not_run_reason_of(reasons: Iterable[str | None]) -> str | None:
 
 def compute_exit_code(
     cases: tuple[CaseResult, ...], errors: tuple[CollectionErrorRecord, ...], *,
-    interrupted: bool, incomplete_policy: str,
+    interrupted: bool, incomplete_policy: str, latency_status: str | None = None,
 ) -> int:  # fmt: skip
-    """130 interrupted > 4 internal error > 3 config/collection problem > 1 failure > 2
-    incomplete (when it fails, and always for a case cut off by a timeout or cancellation) > 5 no
-    cases ran (none, or every case skipped) > 0."""
+    """130 interrupted > 4 internal error > 3 config/collection problem > 1 failure (a case
+    failure or a latency gate that fails) > 2 incomplete (when it fails, and always for a case cut
+    off by a timeout or cancellation) > 5 no cases ran (none, or every case skipped) > 0."""
     if interrupted:
         return 130
     if any(c.status == "error" and c.reason_code == "internal" for c in cases):
@@ -382,7 +382,7 @@ def compute_exit_code(
         c.status == "error" and c.reason_code in CASE_ERROR_REASONS_EXIT3 for c in cases
     ):
         return 3
-    if any(
+    if latency_status == "fail" or any(
         c.status == "failed"
         or (c.status == "error" and c.reason_code in ("agent_setup_failed", "worker_crashed"))
         for c in cases

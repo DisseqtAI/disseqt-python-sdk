@@ -113,6 +113,33 @@ _ROWS = [
         "DSQ-W11",
         "judge concurrency {limit} is below the xdist worker count {workers}; using 1 per worker",
     ),
+    ("DSQ-B01", "baseline not found: {path}; run once with --update-baseline to create it"),
+    (
+        "DSQ-B02",
+        "baseline unreadable: {path} is not valid JSON ({detail}); fix the file, or run with --update-baseline to replace it",
+    ),
+    (
+        "DSQ-B03",
+        "baseline {path} is not a valid baseline_v1 document: {detail}; run with --update-baseline to replace it",
+    ),
+    (
+        "DSQ-B04",
+        "cannot write baseline {path}: {detail}; check that the folder exists and is writable",
+    ),
+    ("DSQ-B05", "baseline not updated: {detail}"),
+    ("DSQ-O01", "case '{id}': overhead baseline is the case itself"),
+    (
+        "DSQ-O02",
+        "case '{id}': overhead baseline '{baseline}' is not in the suite; add that case or fix the id",
+    ),
+    (
+        "DSQ-O03",
+        "case '{id}': overhead baseline '{baseline}' declares its own overhead; the baseline must be a plain case",
+    ),
+    (
+        "DSQ-U04",
+        "--baseline-drop {value} is not in (0, 1]; give the pass^k fall as a number above 0 and at most 1",
+    ),
 ]
 CODES: dict[str, DsqCode] = {c: DsqCode(c, t) for c, t in _ROWS}
 
@@ -126,3 +153,8 @@ def format_code(code: str, **fields: object) -> str:
         return spec.template.format(**fields)
     except (KeyError, IndexError, ValueError):
         return f"{code}: {fields}"
+
+
+def coded(code: str, **fields: object) -> str:
+    """``code: message`` for a message the user reads, so the code is visible in the output."""
+    return f"{code}: {format_code(code, **fields)}"
