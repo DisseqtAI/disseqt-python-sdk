@@ -132,6 +132,26 @@ def _version_blocked_error(
     )
 
 
+def _redirect_not_followed_error(status_code: int) -> HTTPError:
+    """Build the error for a 3xx response on a request sent with
+    ``allow_redirects=False`` (see that flag's call sites).
+
+    ``requests``' own ``Response.ok`` is True for any status < 400, so a 3xx
+    silently passes an ``if not response.ok`` check and falls through to
+    ``.json()`` on a redirect body that was never followed — an opaque
+    decode error instead of a clear one. Call this explicitly for any status
+    in [300, 400) before that check.
+    """
+    return HTTPError(
+        status_code=status_code,
+        message=(
+            f"server returned a redirect ({status_code}) which was not followed "
+            "(allow_redirects=False); the request was not delivered"
+        ),
+        response_body="",
+    )
+
+
 class Client:
     """Disseqt SDK client for validator API calls.
 
@@ -527,12 +547,20 @@ class Client:
 
         started = time.monotonic()
         try:
-            # Make the API request
+            # Make the API request.
+            # SDK2 (AKHMETA-REPORT): allow_redirects=False. requests' default
+            # (True) strips Authorization on a cross-host redirect but NOT
+            # the X-API-Key/X-Project-Id headers this SDK sends -- a
+            # compromised/misconfigured endpoint answering with a 3xx to a
+            # different host would otherwise leak the live API key there in
+            # plaintext. This is a machine-to-machine API call; there's no
+            # product reason it should ever need to follow a redirect.
             response = requests.post(
                 url,
                 json=payload,
                 headers=headers,
                 timeout=self.timeout,
+                allow_redirects=False,
             )
         except requests.RequestException as e:
             latency_ms = round((time.monotonic() - started) * 1000, 1)
@@ -553,6 +581,20 @@ class Client:
         # Before the ok-check so error responses (e.g. a future 426
         # enforcement tier) still surface the upgrade notice.
         check_version_notice(response.headers)
+
+        # response.ok is True for any status < 400, so a 3xx (never followed,
+        # since allow_redirects=False above) would otherwise fall through to
+        # the ok-check below and then fail opaquely trying to decode a
+        # redirect body as JSON.
+        if 300 <= response.status_code < 400:
+            logger.error(
+                "validation.redirect_not_followed",
+                domain=domain,
+                slug=slug,
+                status=response.status_code,
+                latency_ms=latency_ms,
+            )
+            raise _redirect_not_followed_error(response.status_code)
 
         # Check for HTTP errors
         if not response.ok:
@@ -642,7 +684,15 @@ class Client:
 
         started = time.monotonic()
         try:
-            http_resp = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
+            # SDK2 (AKHMETA-REPORT): allow_redirects=False -- see validate()'s
+            # requests.post call above for why.
+            http_resp = requests.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
         except requests.RequestException as e:
             logger.error(
                 "policy.network_error",
@@ -658,6 +708,14 @@ class Client:
 
         latency_ms = round((time.monotonic() - started) * 1000, 1)
         check_version_notice(http_resp.headers)
+        if 300 <= http_resp.status_code < 400:
+            logger.error(
+                "policy.redirect_not_followed",
+                policy_id=policy_id,
+                status=http_resp.status_code,
+                latency_ms=latency_ms,
+            )
+            raise _redirect_not_followed_error(http_resp.status_code)
         if not http_resp.ok:
             logger.error(
                 "policy.http_error",

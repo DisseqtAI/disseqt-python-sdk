@@ -8,7 +8,7 @@ from typing import Any, cast
 import requests
 
 from ._version import check_version_notice, sdk_identity_headers
-from .client import HTTPError, _version_blocked_error
+from .client import HTTPError, _redirect_not_followed_error, _version_blocked_error
 from .models.prompt_packs import (
     CreateRunRequest,
     GeneratePromptPackRequest,
@@ -122,6 +122,8 @@ class DisseqtAPIClient:
         headers = self._build_headers()
 
         try:
+            # SDK2 (AKHMETA-REPORT): allow_redirects=False -- see
+            # disseqt_sdk.client.Client.validate's requests.post call for why.
             response = requests.request(
                 method,
                 url,
@@ -129,8 +131,12 @@ class DisseqtAPIClient:
                 params=params,
                 headers=headers,
                 timeout=self.timeout,
+                allow_redirects=False,
             )
             check_version_notice(response.headers)
+
+            if 300 <= response.status_code < 400:
+                raise _redirect_not_followed_error(response.status_code)
 
             if not response.ok:
                 body = response.text[:512] if response.text else ""
@@ -174,12 +180,18 @@ class DisseqtAPIClient:
         headers = dict(self._build_headers())
         headers.pop("Content-Type", None)
         try:
+            # SDK2 (AKHMETA-REPORT): allow_redirects=False -- see
+            # disseqt_sdk.client.Client.validate's requests.post call for why.
+            # This method returns the raw status/headers/text to the caller
+            # as-is (unlike _request above), so a 3xx is returned rather than
+            # raised -- the caller already handles arbitrary status codes.
             response = requests.request(
                 "GET",
                 url,
                 params=params,
                 headers=headers,
                 timeout=self.timeout,
+                allow_redirects=False,
             )
             check_version_notice(response.headers)
             return response.status_code, dict(response.headers), response.text or ""
