@@ -20,7 +20,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
@@ -101,15 +101,43 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v4
 
+      # Installed with uv pip, not from uv.lock: the lock only covers
+      # Python 3.11+, and the SDK still supports 3.10.
+      - name: Install SDK, pytest and ${{ matrix.requirement }}
+        run: |
+          uv venv --python "${{ matrix.python-version }}" .venv-compat
+          uv pip install --python .venv-compat -e . pytest pytest-mock "${{ matrix.requirement }}"
+          .venv-compat/bin/python -c "from importlib.metadata import version; print('google-adk', version('google-adk'))"
+
       - name: ADK instrumentation tests against ${{ matrix.requirement }}
         run: |
-          uv run --isolated --python "${{ matrix.python-version }}" \
-            --with "${{ matrix.requirement }}" --upgrade-package google-adk \
-            python -c "from importlib.metadata import version; print('google-adk', version('google-adk'))"
-          uv run --isolated --python "${{ matrix.python-version }}" \
-            --with "${{ matrix.requirement }}" --upgrade-package google-adk \
-            pytest tests/agentic/instrumentation/test_adk.py \
-              tests/agentic/instrumentation/test_adk_e2e.py -v
+          .venv-compat/bin/python -m pytest \
+            tests/agentic/instrumentation/test_adk.py \
+            tests/agentic/instrumentation/test_adk_e2e.py -v
+
+  # The oldest Python the SDK supports. Unlocked for the same reason as
+  # adk-compat: uv.lock only covers Python 3.11+.
+  py310-compat:
+    name: py310-compat
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Unit + agentic tests on Python 3.10
+        run: |
+          uv venv --python 3.10 .venv-compat
+          uv pip install --python .venv-compat -e . --group dev
+          .venv-compat/bin/python -m pytest tests/unit tests/agentic -v
 
   trivy:
     name: trivy
