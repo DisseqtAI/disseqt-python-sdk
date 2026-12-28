@@ -183,6 +183,13 @@ exclude_lines = [
     "@(abc\\.)?abstractmethod",
 ]
 
+# uv.lock (dev + CI only) resolves for Python 3.11+: some patched dependencies,
+# e.g. filelock >= 4.3.0, have no Python 3.10 release. This does not affect
+# the published package, which still supports 3.10 (see requires-python). CI
+# tests 3.10 in the py310-compat job, outside the lock.
+[tool.uv]
+environments = ["python_version >= '3.11'"]
+
 [dependency-groups]
 dev = [
     "black>=26.3.1",
